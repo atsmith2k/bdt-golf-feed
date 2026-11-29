@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build --webpack && node scripts/assemble-standalone.mjs",
-    "start": "node scripts/start.mjs",
+    "start": "node scripts/vault-sync-start.mjs",
     "lint": "eslint .",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
