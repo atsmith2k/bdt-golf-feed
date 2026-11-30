@@ -21,7 +21,7 @@ import { db, authTokens, cupSeasons, cupTeams, golfers, sessions, type Golfer } 
 import { cleanEnv } from '@/lib/env';
 import { isAdminAuthenticated } from '@/lib/utils/auth';
 import { createUnauthorizedError, createValidationError } from '@/lib/utils/error';
-import { sendEmail } from '@/lib/services/mailer';
+import { isEmailConfigured, sendEmail } from '@/lib/services/mailer';
 import type { ViewerDTO } from '@/types/cup';
 
 export const SESSION_COOKIE = 'bdt_session';
@@ -120,7 +120,9 @@ export async function requestSignIn(
   input: { email: string; ghinNumber?: string | null },
 ): Promise<SignInRequestStatus> {
   const email = normalizeEmail(input.email);
-  if (!canEmailLinks()) {
+  // In production an unconfigured mailer sends nothing, so say so instead of
+  // telling the golfer to check their inbox. Development logs the link.
+  if (!canEmailLinks() || (process.env.NODE_ENV === 'production' && !isEmailConfigured())) {
     throw createValidationError('Sign-in by email is not set up yet. Ask an admin for a link.');
   }
 
