@@ -12,6 +12,7 @@
     "db:restore": "tsx scripts/restore.ts",
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push",
+    "test:roster": "node --import tsx --test scripts/ghin-roster.test.ts scripts/roster.test.ts",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs"
   },
@@ -27,6 +28,7 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
     "@types/node": "24.19.4",
     "@types/pg": "8.23.1",
     "@types/react": "19.3.3",

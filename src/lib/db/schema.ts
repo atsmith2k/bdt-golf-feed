@@ -22,7 +22,7 @@ export const golfers = pgTable('Golfer', {
   id: text('id')
     .primaryKey()
     .default(sql`gen_random_uuid()::text`),
-  ghinNumber: text('ghinNumber').notNull().unique(),
+  ghinNumber: text('ghinNumber').unique(),
   firstName: text('firstName').notNull(),
   lastName: text('lastName').notNull(),
   fullName: text('fullName').notNull(),
@@ -413,3 +413,4 @@ export type FeedEvent = typeof feedEvents.$inferSelect;
 export type NewFeedEvent = typeof feedEvents.$inferInsert;
 export type GolferStat = typeof golferStats.$inferSelect;
 export type NewGolferStat = typeof golferStats.$inferInsert;
+export { rosterRequests } from './requests';

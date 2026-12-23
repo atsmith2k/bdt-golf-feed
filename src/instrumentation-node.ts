@@ -101,7 +101,7 @@ function scheduleDailySync() {
     try {
       const { getPool } = await import('@/lib/db');
       const { rows } = await getPool().query<{ last: Date | null; n: number }>(
-        'select max("lastSyncedAt") as last, count(*)::int as n from "Golfer"',
+        'select max("lastSyncedAt") as last, count(*)::int as n from "Golfer" where "ghinNumber" is not null',
       );
       const { last, n } = rows[0];
       if (n > 0 && (!last || Date.now() - last.getTime() > CATCH_UP_AFTER_MS)) {

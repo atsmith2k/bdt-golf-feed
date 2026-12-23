@@ -171,7 +171,7 @@ export interface FeedEventDTO {
 
 export interface RosterEntryDTO {
   id: string;
-  ghinNumber: string;
+  ghinNumber: string | null;
   fullName: string;
   handicapIndex: string;
   handicapIndexValue: number;
@@ -298,7 +298,7 @@ export interface ProfileHandicapPointDTO {
 
 export interface GolferProfileDTO {
   id: string;
-  ghinNumber: string;
+  ghinNumber: string | null;
   firstName: string;
   lastName: string;
   fullName: string;

@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 export default function AdminPage() {
   return (
     <div className="min-h-screen px-4 md:px-8 py-6 relative z-10">
-      <header className="flex items-center justify-between mb-6">
+      <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div className="flex items-center gap-4">
           <BdtLogo className="h-12 w-auto" />
           <div>
@@ -16,7 +16,7 @@ export default function AdminPage() {
               CONTROL ROOM
             </h1>
             <p className="text-bdt-muted text-sm font-mono">
-              BDT Golf Network · roster, sync, and breaking-news controls.
+              BDT Golf Network · players, invitations and tour updates.
             </p>
           </div>
         </div>
