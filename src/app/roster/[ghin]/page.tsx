@@ -15,7 +15,7 @@ const findGolfer = cache(async (ghin: string) => {
   const [g] = await db
     .select({ fullName: golfers.fullName, handicapIndex: golfers.handicapIndex })
     .from(golfers)
-    .where(eq(golfers.ghinNumber, ghin))
+    .where(ghin.startsWith('manual-') ? eq(golfers.id, ghin.slice(7)) : eq(golfers.ghinNumber, ghin))
     .limit(1);
   return g ?? null;
 });
@@ -31,7 +31,7 @@ export async function generateMetadata({ params }: Props) {
   if (!g) return { title: 'Player' };
   return {
     title: `${g.fullName} · Index ${g.handicapIndex}`,
-    description: `BDT Golf Network player profile for ${g.fullName}. Handicap index ${g.handicapIndex}, recent rounds, scoring trends, and career stats sourced from GHIN.`,
+    description: `BDT Golf Network player profile for ${g.fullName}. Handicap index ${g.handicapIndex}.`,
   };
 }
 

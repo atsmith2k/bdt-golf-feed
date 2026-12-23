@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   try {
     const { rows } = await getPool().query<{ golfers: number; last_sync: Date | null }>(
-      'select count(*)::int as golfers, max("lastSyncedAt") as last_sync from "Golfer"',
+      'select count(*)::int as golfers, max("lastSyncedAt") filter (where "ghinNumber" is not null) as last_sync from "Golfer"',
     );
     return NextResponse.json(
       {

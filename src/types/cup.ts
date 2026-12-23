@@ -24,7 +24,7 @@ export interface CupRecordDTO {
 
 export interface CupMemberDTO {
   golferId: string;
-  ghinNumber: string;
+  ghinNumber: string | null;
   fullName: string;
   handicapIndex: string;
   isCaptain: boolean;
@@ -85,7 +85,7 @@ export interface CupStateDTO {
 /** A row of the access table in the control room. */
 export interface CupAdminGolferDTO {
   id: string;
-  ghinNumber: string;
+  ghinNumber: string | null;
   fullName: string;
   handicapIndex: string;
   email: string | null;

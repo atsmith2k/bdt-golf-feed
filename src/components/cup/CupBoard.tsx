@@ -234,7 +234,7 @@ function SplitList({ title, rows }: { title: string; rows: SplitRow[] }) {
   );
 }
 
-function PlayerDetail({ state, golferId, ghinNumber }: { state: CupStateDTO; golferId: string; ghinNumber: string }) {
+function PlayerDetail({ state, golferId, ghinNumber }: { state: CupStateDTO; golferId: string; ghinNumber: string | null }) {
   const breakdown = useMemo(() => playerBreakdown(state, golferId), [state, golferId]);
   const empty = breakdown.byFormat.length === 0;
   return (
@@ -249,7 +249,7 @@ function PlayerDetail({ state, golferId, ghinNumber }: { state: CupStateDTO; gol
         </div>
       )}
       <Link
-        href={`/roster/${encodeURIComponent(ghinNumber)}`}
+        href={`/roster/${encodeURIComponent(ghinNumber ?? 'manual-' + golferId)}`}
         className="text-xs font-mono text-bdt-muted hover:text-bdt-cream underline underline-offset-4 self-start"
       >
         Full profile

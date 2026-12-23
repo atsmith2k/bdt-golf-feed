@@ -63,7 +63,7 @@ export async function GET(_req: Request, { params }: Ctx) {
     const [golfer] = await db
       .select()
       .from(golfers)
-      .where(eq(golfers.ghinNumber, ghin))
+      .where(ghin.startsWith('manual-') ? eq(golfers.id, ghin.slice(7)) : eq(golfers.ghinNumber, ghin))
       .limit(1);
 
     if (!golfer) {

@@ -21,6 +21,7 @@ import type { Pool, PoolClient } from 'pg';
 // they are short-lived, and after a restore golfers just sign in again.
 export const BACKUP_TABLES = [
   ['Golfer', 'id'],
+  ['RosterRequest', 'id'],
   ['Score', 'id'],
   ['HandicapRevision', 'id'],
   ['GolferStats', 'golferId'],
@@ -37,6 +38,7 @@ export const BACKUP_TABLES = [
 // Tables added after the first dumps were taken. A dump (or an import source)
 // without them is still complete; they are treated as empty.
 export const TABLES_ADDED_LATER: ReadonlySet<string> = new Set([
+  'RosterRequest',
   'CupSeason',
   'CupTeam',
   'CupTeamMember',

@@ -97,3 +97,15 @@ GHIN scores and handicap revisions can also be re-fetched by a sync; the generat
 - **`[start] .next/standalone/server.js is missing`** — the release was not built with `npm run build`. Check the panel's build command is `bash scripts/panel-build.sh`.
 - **A new file read at runtime is not found** — the server runs from `.next/standalone`, which holds only what the build traced plus what `scripts/assemble-standalone.mjs` copies. Add the directory there.
 - **`Server Reference ID did not match` in the log** — internet scanners probing for server actions, which this app does not have. The requests are rejected.
+
+## Roster management
+
+Open **Control Room → Roster** to search by name, club, sign-in email or GHIN. Use **Add by GHIN** to import a profile or **Add manually** to create one without GHIN. Leave the index blank for NH. A plus handicap uses the golf convention, e.g. +1.2. Manual profiles use the golfer ID in their links and do not participate in GHIN sync or feed backfills. Edit their names, clubs and indexes from the roster. Use the access controls below it to change sign-in emails or roles.
+
+**Invitations** sends a private link to the player using the configured mail service and site URL. The link expires after seven days. Resending replaces the old link once the mail service accepts the message. Cancelling invalidates it. A player can submit only once. Their sign-in email is fixed to the invited address.
+
+**Review** lists private submissions. Check the name, address and optional GHIN before approving. Approval publishes the player and a welcome event and grants player access to that email. For GHIN members the live profile takes precedence over submitted details. Declining leaves the roster unchanged. To correct a submitted request, decline it and invite the golfer again.
+
+Migration 0009 makes the unique GHIN field nullable and adds RosterRequest. Deploy the migration before admitting manual profiles. A rollback to code requiring every golfer to have a GHIN is incompatible with existing manual profiles.
+
+Run the roster tests with `avault run -p bdt-golf-feed -e prod -- npm run test:roster`. They use in-memory PostgreSQL and simulated email and GHIN responses. They never send invitations or change the live roster.

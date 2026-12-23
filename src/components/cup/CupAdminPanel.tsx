@@ -238,7 +238,7 @@ function GolferRow({
       <td className="py-2 pr-3">
         <div className="font-display text-base text-white">{golfer.fullName}</div>
         <div className="font-mono text-xs text-bdt-muted">
-          GHIN {golfer.ghinNumber} · {golfer.handicapIndex}
+          {golfer.ghinNumber ? 'GHIN ' + golfer.ghinNumber : 'Manual'} · {golfer.handicapIndex}
         </div>
       </td>
       <td className="py-2 pr-3">

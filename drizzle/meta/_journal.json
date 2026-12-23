@@ -64,6 +64,13 @@
       "when": 1795910400000,
       "tag": "0008_cup_co_captains",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797984000000,
+      "tag": "0009_roster_requests",
+      "breakpoints": true
     }
   ]
 }

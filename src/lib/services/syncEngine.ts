@@ -1,4 +1,4 @@
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNotNull } from 'drizzle-orm';
 import {
   db,
   golfers,
@@ -480,7 +480,7 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
  * Sync every golfer on the roster with bounded concurrency.
  */
 export async function syncAllGolfers(concurrency = 3): Promise<SyncResult[]> {
-  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers);
+  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers).where(isNotNull(golfers.ghinNumber));
   const results: SyncResult[] = [];
   let cursor = 0;
 
@@ -488,6 +488,7 @@ export async function syncAllGolfers(concurrency = 3): Promise<SyncResult[]> {
     while (cursor < all.length) {
       const idx = cursor++;
       const ghinNumber = all[idx].ghinNumber;
+      if (!ghinNumber) continue;
       try {
         results.push(await syncGolfer(ghinNumber));
       } catch (err) {
@@ -524,9 +525,10 @@ export async function backfillGolferFeed(ghinNumber: string): Promise<BackfillRe
 }
 
 export async function backfillRosterFeed(): Promise<BackfillResult[]> {
-  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers);
+  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers).where(isNotNull(golfers.ghinNumber));
   const out: BackfillResult[] = [];
   for (const g of all) {
+    if (!g.ghinNumber) continue;
     try {
       out.push(await backfillGolferFeed(g.ghinNumber));
     } catch (err) {

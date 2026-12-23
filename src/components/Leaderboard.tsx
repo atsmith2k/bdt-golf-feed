@@ -15,8 +15,8 @@ function TrendIcon({ trend }: { trend: RosterEntryDTO['trend'] }) {
 
 export function Leaderboard() {
   const { data } = useSWR<{ roster: RosterEntryDTO[] }>('/api/roster', fetcher, {
-    refreshInterval: 4 * 60 * 60 * 1000,
-    revalidateOnFocus: false,
+    refreshInterval: 60_000,
+    revalidateOnFocus: true,
   });
   const roster = data?.roster ?? [];
 
@@ -48,7 +48,7 @@ export function Leaderboard() {
           </thead>
           <tbody>
             {roster.map((g, i) => {
-              const href = `/roster/${encodeURIComponent(g.ghinNumber)}`;
+              const href = `/roster/${encodeURIComponent(g.ghinNumber ?? 'manual-' + g.id)}`;
               return (
                 <tr
                   key={g.id}
@@ -70,6 +70,7 @@ export function Leaderboard() {
                     >
                       <div className="font-display tracking-wide text-base text-white group-hover:text-bdt-cream">
                         {g.fullName}
+                        {!g.ghinNumber && <span className="ml-2 font-mono text-[10px] uppercase tracking-widest text-bdt-gold">Manual</span>}
                       </div>
                       {g.club && (
                         <div className="text-xs text-bdt-muted">{g.club}</div>

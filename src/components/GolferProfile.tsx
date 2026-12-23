@@ -66,6 +66,18 @@ export function GolferProfile({ ghinNumber }: { ghinNumber: string }) {
     );
   }
 
+  if (!profile.ghinNumber) {
+    return (
+      <ProfileShell>
+        <ProfileHero profile={profile} />
+        <p className="bdt-card p-5 text-sm text-bdt-muted">
+          This profile is maintained by the tour. The index is self-reported or assigned by an admin.
+        </p>
+        <ProfileFeedCard events={profile.events} fullName={profile.fullName} />
+      </ProfileShell>
+    );
+  }
+
   return (
     <ProfileShell>
       <ProfileHero profile={profile} />
@@ -155,7 +167,7 @@ function ProfileHero({ profile }: { profile: GolferProfileDTO }) {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono uppercase tracking-[0.3em] text-bdt-muted">
             <span className="bdt-chip bg-bdt-red text-white">Player</span>
-            <span>GHIN {profile.ghinNumber}</span>
+            <span>{profile.ghinNumber ? 'GHIN ' + profile.ghinNumber : 'Manual member'}</span>
             {profile.status && profile.status !== 'Active' && (
               <span className="bdt-chip bg-bdt-border text-white">{profile.status}</span>
             )}
@@ -187,18 +199,18 @@ function ProfileHero({ profile }: { profile: GolferProfileDTO }) {
 
         <div className="flex flex-col items-start md:items-end gap-1 font-mono">
           <span className="text-[10px] uppercase tracking-[0.3em] text-bdt-muted">
-            Handicap Index
+            {profile.ghinNumber ? 'Handicap Index' : 'Tour index'}
           </span>
           <span className="font-display text-5xl md:text-6xl text-bdt-cream glow-cream tabular-nums">
             {profile.handicapIndex}
           </span>
-          <span className={clsx('text-xs font-mono', trendColor)}>
+          {profile.ghinNumber && <span className={clsx('text-xs font-mono', trendColor)}>
             <span className="mr-1">{trendGlyph}</span>
             {trendLabel}
             <span className="text-bdt-muted ml-2">
               · last sync {timeAgo(profile.lastSyncedAt)}
             </span>
-          </span>
+          </span>}
         </div>
       </div>
     </section>
@@ -533,7 +545,7 @@ function ScoringStatsCard({ profile }: { profile: GolferProfileDTO }) {
 function PlayerInfoCard({ profile }: { profile: GolferProfileDTO }) {
   const rows: Array<{ label: string; value: string }> = [
     { label: 'Full Name', value: profile.fullName },
-    { label: 'GHIN Number', value: profile.ghinNumber },
+    { label: 'GHIN Number', value: profile.ghinNumber ?? 'Manual' },
     { label: 'Home Club', value: profile.club ?? '—' },
     { label: 'Association', value: profile.association ?? '—' },
     { label: 'Status', value: profile.status },

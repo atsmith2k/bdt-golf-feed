@@ -124,7 +124,7 @@ function SignInForm() {
                 className={`${INPUT} font-mono`}
               />
               <span className="text-sm text-bdt-muted">
-                We don&apos;t know that email yet. Enter your GHIN number to link it to your BDT profile.
+                Enter your GHIN number to link this email. If you play without GHIN, ask an admin to confirm your roster email or approve your request.
               </span>
             </label>
           )}
