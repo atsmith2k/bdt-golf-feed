@@ -7,15 +7,9 @@
 //     using the GHIN_USERNAME / GHIN_PASSWORD env vars. The result is logged
 //     so misconfiguration shows up immediately in the server output instead
 //     of failing later inside an unrelated request.
-//   - getGhinAuthTokenOrThrow() returns the cached token. If the cache is
-//     has expired it logs in again (at most once a minute); if that fails, or
-//     no token was ever acquired, it throws AUTH_EXPIRED / AUTH_MISSING so the
-//     caller can surface a "Refresh GHIN Token" prompt to the admin.
-//   - refreshGhinAuthToken() is the only path that performs a new login.
-//     It is invoked at startup, by the expiry renewal above, by the daily
-//     sync, and by the admin endpoint at POST /api/ghin/auth.
+//   - Requests share a single login when the cache is cold or expired.
+//   - A rejected token triggers one retry. Failed logins are rate limited.
 
-import { createGhinApiError } from '@/lib/utils/error';
 import { cleanEnv } from '@/lib/env';
 
 const GHIN_LOGIN_URL = 'https://api2.ghin.com/api/v1/golfer_login.json';
@@ -25,9 +19,8 @@ const GHIN_LOGIN_URL = 'https://api2.ghin.com/api/v1/golfer_login.json';
 const EXPIRY_SAFETY_MS = 60_000;
 // Fallback when the server doesn't return token_expires.
 const DEFAULT_TTL_MS = 60 * 60 * 1000;
-// Minimum gap between automatic renewals of an expired token.
+// Back off after an unsuccessful automatic login.
 const AUTO_REFRESH_COOLDOWN_MS = 60_000;
-let lastAutoRefreshAt = 0;
 
 interface CachedToken {
   token: string;
@@ -46,6 +39,7 @@ declare global {
         cached: CachedToken | null;
         inFlight: Promise<CachedToken> | null;
         bootstrapped: boolean;
+        retryAfter: number;
       }
     | undefined;
 }
@@ -54,6 +48,7 @@ const state = (globalThis.__ghinAuth ??= {
   cached: null,
   inFlight: null,
   bootstrapped: false,
+  retryAfter: 0,
 });
 
 interface GhinLoginResponse {
@@ -113,52 +108,23 @@ export function getGhinAuthStatus(): GhinAuthStatus {
   };
 }
 
-/**
- * Return the cached token, or throw if the cache is missing/expired.
- * The ApiClient calls this on every request; an expiry surfaces as a
- * recognizable error the admin UI can act on (manual refresh).
- */
+/** Acquire a usable token, joining any login already in progress. */
 export async function getGhinAuthTokenOrThrow(): Promise<string> {
   const cached = state.cached;
-  if (cached && cached.expiresAt - EXPIRY_SAFETY_MS > Date.now()) {
-    return cached.token;
+  if (cached && cached.expiresAt - EXPIRY_SAFETY_MS > Date.now()) return cached.token;
+  if (!state.inFlight && Date.now() < state.retryAfter) {
+    throw new GhinAuthError('AUTH_FAILED', 'GHIN login failed. Retry in a minute or refresh in the CMS.');
   }
-  if (cached) {
-    // A token that was valid and has since expired is renewed here: the
-    // server runs for days and a token lasts about an hour.
-    // At most one attempt a minute, so a GHIN outage is not hammered.
-    if (Date.now() - lastAutoRefreshAt > AUTO_REFRESH_COOLDOWN_MS) {
-      lastAutoRefreshAt = Date.now();
-      try {
-        await refreshGhinAuthToken();
-        if (state.cached && state.cached.expiresAt - EXPIRY_SAFETY_MS > Date.now()) {
-          return state.cached.token;
-        }
-      } catch (err) {
-        console.error(
-          '[ghin-auth] automatic refresh failed:',
-          err instanceof Error ? err.message : err,
-        );
-      }
-    }
-    throw new GhinAuthError(
-      'AUTH_EXPIRED',
-      'GHIN token has expired. Refresh it from the Admin CMS.',
-    );
+  await refreshGhinAuthToken();
+  const fresh = state.cached;
+  if (!fresh || fresh.expiresAt - EXPIRY_SAFETY_MS <= Date.now()) {
+    throw new GhinAuthError('AUTH_EXPIRED', 'GHIN returned an expired token.');
   }
-  throw new GhinAuthError(
-    'AUTH_MISSING',
-    'No GHIN token has been acquired yet. Refresh it from the Admin CMS.',
-  );
+  return fresh.token;
 }
 
 /**
- * Perform a fresh login and replace the cache. This is the ONLY function
- * that talks to the login endpoint; it's invoked by:
- *   - bootstrapGhinAuth() at server startup
- *   - the admin "Refresh GHIN Token" action
- *
- * Single-flight: concurrent callers share one in-flight promise.
+ * Share one login across startup, manual refresh, scheduled sync and requests.
  */
 export async function refreshGhinAuthToken(): Promise<GhinAuthStatus> {
   if (state.inFlight) {
@@ -167,8 +133,17 @@ export async function refreshGhinAuthToken(): Promise<GhinAuthStatus> {
   }
   state.inFlight = login()
     .then((value) => {
+      if (value.expiresAt - EXPIRY_SAFETY_MS <= Date.now()) {
+        throw new GhinAuthError('AUTH_EXPIRED', 'GHIN returned an expired token.');
+      }
       state.cached = value;
+      state.retryAfter = 0;
       return value;
+    })
+    .catch((err) => {
+      state.retryAfter = Date.now() + AUTO_REFRESH_COOLDOWN_MS;
+      if (err instanceof GhinAuthError) throw err;
+      throw new GhinAuthError('AUTH_FAILED', 'Unable to contact GHIN for login.');
     })
     .finally(() => {
       state.inFlight = null;
@@ -180,7 +155,7 @@ export async function refreshGhinAuthToken(): Promise<GhinAuthStatus> {
 /**
  * Run a one-time login at server boot. Logs success/failure but does not
  * throw, so a misconfigured GHIN credential pair doesn't crash the process.
- * Subsequent requests that need the token will surface AUTH_MISSING.
+ * Requests can retry a failed bootstrap after the cooldown.
  */
 export async function bootstrapGhinAuth(): Promise<void> {
   if (state.bootstrapped) return;
@@ -198,7 +173,7 @@ export async function bootstrapGhinAuth(): Promise<void> {
     const status = await refreshGhinAuthToken();
     // eslint-disable-next-line no-console
     console.log(
-      `[ghin-auth] Bootstrap successful. Token acquired for ${status.username}; expires at ${status.expiresAt}.`,
+      `[ghin-auth] Bootstrap successful. Token expires at ${status.expiresAt}.`,
     );
   } catch (err) {
     // eslint-disable-next-line no-console
@@ -219,6 +194,7 @@ async function login(): Promise<CachedToken> {
 
   const res = await fetch(GHIN_LOGIN_URL, {
     method: 'POST',
+    signal: AbortSignal.timeout(15_000),
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json',
@@ -286,9 +262,8 @@ export function ghinAuthErrorToHttp(err: unknown): { status: number; message: st
   return null;
 }
 
-// Used by the API client to clear the cache after a 401 from GHIN.
-// (We do not auto-refresh; we just mark the token unusable so the next
-// request reports AUTH_EXPIRED instead of retrying with a stale token.)
-export function invalidateGhinTokenCache(): void {
+/** Ignore a late 401 if another request already replaced the rejected token. */
+export function invalidateGhinTokenCache(rejected: string): void {
+  if (state.cached?.token !== rejected) return;
   state.cached = null;
 }

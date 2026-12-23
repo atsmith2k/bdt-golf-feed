@@ -81,7 +81,7 @@ GHIN scores and handicap revisions can also be re-fetched by a sync; the generat
 
 ## Verify a deploy
 
-1. `https://bdt.ash10.dev/healthz` returns `{"ok":true,"golfers":…,"lastSyncedAt":…}`.
+1. Check `https://bdt.ash10.dev/healthz` for `ok`, `golfers`, `lastSyncedAt` and `ghinTokenReady`. The last field reports whether a non-expired GHIN token is cached. It can be false before a lookup or between syncs. Database health alone controls the HTTP status.
 2. `/` shows the feed and `/roster` the roster.
 3. `/admin/login` accepts `ADMIN_TOKEN`; the **GHIN Auth** panel reads **Active**.
 4. **Sync All** updates every golfer's "Last synced" time.

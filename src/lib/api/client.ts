@@ -15,7 +15,7 @@ interface ApiClientConfig {
    * invokes `onUnauthorized` then retries the request once with a fresh token.
    */
   getAuthToken?: () => Promise<string | null | undefined>;
-  onUnauthorized?: () => void | Promise<void>;
+  onUnauthorized?: (token: string) => void | Promise<void>;
 }
 
 /**
@@ -37,7 +37,7 @@ export class ApiClient {
   private defaultHeaders: Record<string, string>;
   private defaultTimeout: number;
   private getAuthToken?: () => Promise<string | null | undefined>;
-  private onUnauthorized?: () => void | Promise<void>;
+  private onUnauthorized?: (token: string) => void | Promise<void>;
 
   constructor(config: ApiClientConfig) {
     this.baseUrl = config.baseUrl;
@@ -120,24 +120,16 @@ export class ApiClient {
     }
 
     try {
-      // Create a timeout promise
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`Request timed out after ${timeout}ms`));
-        }, timeout);
+      const response = await fetch(url, {
+        ...requestOptions,
+        signal: AbortSignal.timeout(timeout),
       });
-
-      // Race the fetch against the timeout
-      const response = (await Promise.race([
-        fetch(url, requestOptions),
-        timeoutPromise,
-      ])) as Response;
 
       // Handle non-2xx responses
       if (!response.ok) {
         // Auto-refresh + single retry on 401 when using authenticated mode.
         if (response.status === 401 && allowAuthRetry && this.getAuthToken) {
-          if (this.onUnauthorized) await this.onUnauthorized();
+          if (this.onUnauthorized && authToken) await this.onUnauthorized(authToken);
           return this.executeRequest<T>(path, options, /* allowAuthRetry */ false);
         }
 
@@ -232,13 +224,7 @@ export class ApiClient {
 /**
  * Create a GHIN API client.
  *
- * Every outbound request attaches the cached bearer token from the GHIN auth
- * module. If the cache is empty or expired, `getGhinAuthTokenOrThrow` throws
- * a GhinAuthError instead of silently logging in — token refresh is an
- * admin-only action triggered from the CMS (see /api/ghin/auth).
- *
- * On a 401 from GHIN we clear the cache (the token must have been revoked
- * server-side) so the next request reports AUTH_EXPIRED clearly.
+ * Retrying after a 401 acquires a fresh token through the shared login.
  */
 export function createGhinApiClient(): ApiClient {
   return new ApiClient({
@@ -250,7 +236,7 @@ export function createGhinApiClient(): ApiClient {
     },
     timeout: 15000, // 15 seconds
     getAuthToken: () => getGhinAuthTokenOrThrow(),
-    onUnauthorized: () => invalidateGhinTokenCache(),
+    onUnauthorized: invalidateGhinTokenCache,
   });
 }
 

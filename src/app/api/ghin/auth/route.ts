@@ -18,8 +18,7 @@ export async function GET() {
 /**
  * Force a fresh login against GHIN. Admin-only (gated by middleware).
  *
- * This is the ONLY user-facing way to mint a new token — the API client
- * never auto-refreshes on a per-request basis.
+ * Automatic renewal also runs on demand for GHIN requests.
  */
 export async function POST() {
   try {
