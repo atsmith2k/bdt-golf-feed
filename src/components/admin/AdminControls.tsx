@@ -43,7 +43,8 @@ export function AdminControls() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error ?? 'Failed to add golfer');
       setGhin('');
-      setMessage({ kind: 'ok', text: `Added ${json.result.fullName}.` });
+      const action = json.result.isNewGolfer ? 'Added' : 'Already on roster. Synced';
+      setMessage({ kind: 'ok', text: action + ' ' + json.result.fullName + '.' });
       mutate();
     } catch (err) {
       setMessage({ kind: 'err', text: err instanceof Error ? err.message : 'Add failed' });
@@ -231,6 +232,7 @@ export function AdminControls() {
           <input
             value={ghin}
             onChange={(e) => setGhin(e.target.value)}
+            inputMode="numeric"
             placeholder="GHIN number"
             className={`flex-1 ${inputClass}`}
           />

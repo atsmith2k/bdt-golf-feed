@@ -1,4 +1,5 @@
 // src/lib/api/ghin.ts
+import { GhinAuthError } from './auth';
 import { ghinApiClient } from './client';
 import {
   GhinGolferDetails,
@@ -9,49 +10,30 @@ import {
 import { createGhinApiError } from '@/lib/utils/error';
 import { parseHandicapIndex } from '@/lib/utils/format';
 
-/**
- * Search for a golfer by GHIN number.
- *
- * Uses the public `/golfers.json` listing endpoint (the same one GHIN.com
- * itself hits to render any golfer's profile card). The legacy
- * `/golfers/search.json` endpoint is only authorized against the calling
- * GHIN account, so it works for "me" but 401/403s for every other
- * roster member.
- *
- * `from_ghin=true` and `golfer_id=<ghin>` filter the listing to a single
- * row; `includeLowHandicapIndex=true` opts into the low-HI fields.
- */
+/** GHIN rejects zero-padded IDs. Only accept digits and common separators. */
+export function normalizeGhinNumber(input: string): string {
+  const value = input.trim();
+  return /^[0-9]+(?:[\s-]+[0-9]+)*$/.test(value)
+    ? value.replace(/[\s-]/g, '').replace(/^0+/, '')
+    : '';
+}
+
+/** Resolve only the requested player, including off-season memberships. */
 export async function searchGolferByGhin(ghinNumber: string): Promise<GhinGolferDetails> {
+  const resolvedGhin = normalizeGhinNumber(ghinNumber);
+  if (!resolvedGhin) throw createGhinApiError('Invalid GHIN number');
   try {
-    const url =
-      `/golfers.json?status=Active&from_ghin=true&per_page=25&page=1` +
-      `&golfer_id=${encodeURIComponent(ghinNumber)}` +
-      `&includeLowHandicapIndex=true&source=GHINcom`;
-    const response = await ghinApiClient.get<any>(url);
-
-    if (!response.golfers || response.golfers.length === 0) {
-      throw createGhinApiError(`No golfer found with GHIN number ${ghinNumber}`);
-    }
-
-    // Listing returns paginated results; pick the row that matches the
-    // GHIN we asked for. Different account flavors expose the field as
-    // either `ghin` or `ghin_number` / `golfer_id`.
-    const target = String(ghinNumber).trim();
-    const golfer =
-      response.golfers.find((g: any) => {
-        const id = String(g.ghin ?? g.ghin_number ?? g.golfer_id ?? '').trim();
-        return id === target;
-      }) ?? response.golfers[0];
-
-    const resolvedGhin = String(
-      golfer.ghin ?? golfer.ghin_number ?? golfer.golfer_id ?? ghinNumber ?? '',
-    ).trim();
-    if (!resolvedGhin) {
-      throw createGhinApiError(
-        `GHIN response did not include an identifier for golfer ${ghinNumber}.`,
-        golfer,
-      );
-    }
+    const response = await ghinApiClient.get<any>(
+      '/golfers.json?from_ghin=true&per_page=25&page=1' +
+      '&golfer_id=' + resolvedGhin + '&includeLowHandicapIndex=true&source=GHINcom',
+    );
+    const matches = response.golfers?.filter((row: any) =>
+      normalizeGhinNumber(String(row.ghin ?? row.ghin_number ?? row.golfer_id ?? '')) === resolvedGhin,
+    );
+    const golfer = matches?.find((row: any) => row.status?.toLowerCase() === 'active') ?? matches?.[0];
+    if (!golfer) throw createGhinApiError('No golfer found with that GHIN number.');
+    const firstName = String(golfer.first_name ?? '').trim();
+    const lastName = String(golfer.last_name ?? '').trim();
 
     // Listing endpoint surfaces handicap index as either `hi_display` /
     // `hi_value` or the legacy `handicap_index`. Fall back across all of
@@ -85,9 +67,9 @@ export async function searchGolferByGhin(ghinNumber: string): Promise<GhinGolfer
 
     return {
       ghinNumber: resolvedGhin,
-      firstName: golfer.first_name,
-      lastName: golfer.last_name,
-      fullName: `${golfer.first_name ?? ''} ${golfer.last_name ?? ''}`.trim(),
+      firstName,
+      lastName,
+      fullName: [firstName, lastName].filter(Boolean).join(' ') || 'GHIN ' + resolvedGhin,
       gender: golfer.gender,
       handicapIndex: handicapIndexRaw || 'NH',
       handicapIndexValue: Number.isFinite(handicapIndexValue) ? handicapIndexValue : 54,
@@ -107,7 +89,7 @@ export async function searchGolferByGhin(ghinNumber: string): Promise<GhinGolfer
       isHardCap: parseBoolish(golfer.hard_cap ?? golfer.is_hard_cap),
     };
   } catch (error: any) {
-    if (error.code === 'GHIN_API_ERROR') {
+    if (error instanceof GhinAuthError || error.code === 'GHIN_API_ERROR') {
       throw error;
     }
 

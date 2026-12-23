@@ -79,7 +79,9 @@ export async function addGolferByGhin(ghinNumber: string): Promise<SyncResult> {
       status: details.status ?? 'Active',
       revisionDate: details.revisionDate ?? null,
     })
+    .onConflictDoNothing({ target: golfers.ghinNumber })
     .returning();
+  if (!created) return syncGolfer(details.ghinNumber);
   console.log(`[sync] ${ghinNumber}: golfer row inserted (${created.id})`);
 
   // Persist the welcome MILESTONE first and on its own, so even if score
