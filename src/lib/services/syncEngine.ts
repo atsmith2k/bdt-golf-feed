@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, ne } from 'drizzle-orm';
 import {
   db,
   golfers,
@@ -121,6 +121,10 @@ export async function addGolferByGhin(ghinNumber: string): Promise<SyncResult> {
   }
 
   if (scoresResp.length > 0) {
+    if (scoresResp.some((s) => s.courseName === 'Unknown Course')) {
+      const uniqueCourses = await buildUniqueCourseLookup();
+      scoresResp = scoresResp.map((s) => resolveUnknownCourse(s, uniqueCourses));
+    }
     try {
       // Existing score rows have stable ids (GHIN's score id is the PK).
       // Re-adding a golfer or sync'ing one we've already onboarded would
@@ -279,8 +283,20 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
 
   // --- New scores + enrich existing placeholder rows ---
   const existingById = new Map(existingScores.map((s) => [s.id, s]));
-  const sortedNewScores = scoresResp
-    .filter((s) => !existingById.has(s.id))
+  const needsCourseLookup =
+    scoresResp.some((s) => s.courseName === 'Unknown Course') ||
+    existingScores.some((s) => s.courseName === 'Unknown Course' || !s.courseName.trim());
+  const uniqueCourses = needsCourseLookup ? await buildUniqueCourseLookup() : new Map<string, string>();
+
+  const resolvedScoresResp = scoresResp.map((s) => {
+    const authoritative = s.courseName !== 'Unknown Course';
+    const resolved = authoritative ? s : resolveUnknownCourse(s, uniqueCourses);
+    return { score: resolved, authoritative };
+  });
+
+  const sortedNewScores = resolvedScoresResp
+    .filter(({ score }) => !existingById.has(score.id))
+    .map(({ score }) => score)
     .sort((a, b) => (a.date < b.date ? -1 : 1));
   let newScoreCount = 0;
   if (sortedNewScores.length > 0) {
@@ -325,14 +341,18 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
   // Upgrade existing score rows that were previously stored with missing
   // course names ("Unknown Course"), month-only dates, or missing metadata.
   const enrichedById = new Map<string, ScoreRow>();
-  for (const s of scoresResp) {
+  for (const { score: s, authoritative } of resolvedScoresResp) {
     const existing = existingById.get(s.id);
     if (!existing) continue;
     const patch: Partial<typeof scoresTbl.$inferInsert> = {};
+    const upgradingFromRestricted =
+      authoritative && existing.datePlayed.length < 10 && s.date.length >= 10;
     if (
-      (existing.courseName === 'Unknown Course' || !existing.courseName.trim()) &&
+      ((existing.courseName === 'Unknown Course' || !existing.courseName.trim()) ||
+        upgradingFromRestricted) &&
       s.courseName &&
-      s.courseName !== 'Unknown Course'
+      s.courseName !== 'Unknown Course' &&
+      s.courseName !== existing.courseName
     ) {
       patch.courseName = s.courseName;
     }
@@ -358,6 +378,34 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
       } catch (err) {
         console.error(
           `[sync] ${ghinNumber}: score enrich FAILED for ${existing.id}:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+  }
+  // Also backfill older historical "Unknown Course" rows beyond the recent
+  // GHIN window using unambiguous (holes, rating, slope) matches.
+  if (uniqueCourses.size > 0) {
+    for (const existing of existingScores) {
+      if (enrichedById.has(existing.id)) continue;
+      if (existing.courseName !== 'Unknown Course' && existing.courseName.trim()) continue;
+      const sig = courseSignature(
+        existing.numberOfHoles,
+        existing.adjustedGrossScore,
+        existing.courseRating,
+        existing.courseSlope,
+      );
+      const inferred = sig ? uniqueCourses.get(sig) : undefined;
+      if (!inferred) continue;
+      try {
+        await db
+          .update(scoresTbl)
+          .set({ courseName: inferred })
+          .where(eq(scoresTbl.id, existing.id));
+        enrichedById.set(existing.id, { ...existing, courseName: inferred });
+      } catch (err) {
+        console.error(
+          `[sync] ${ghinNumber}: historical course infer FAILED for ${existing.id}:`,
           err instanceof Error ? err.message : err,
         );
       }
@@ -731,6 +779,74 @@ async function getPublishedHandicapKeys(golferId: string): Promise<Set<string>> 
     }
   }
   return out;
+}
+
+function courseSignature(
+  numberOfHoles: number | null | undefined,
+  adjustedGrossScore: number,
+  courseRating: string | null | undefined,
+  courseSlope: string | null | undefined,
+): string | null {
+  if (!courseRating || !courseSlope) return null;
+  const rating = Number(courseRating);
+  const slope = Number(courseSlope);
+  if (!Number.isFinite(rating) || !Number.isFinite(slope)) return null;
+  const holes =
+    numberOfHoles === 9 || numberOfHoles === 18
+      ? numberOfHoles
+      : adjustedGrossScore < 60
+        ? 9
+        : 18;
+  return `${holes}|${rating.toFixed(1)}|${Math.round(slope)}`;
+}
+
+async function buildUniqueCourseLookup(): Promise<Map<string, string>> {
+  const rows = await db
+    .select({
+      courseName: scoresTbl.courseName,
+      courseRating: scoresTbl.courseRating,
+      courseSlope: scoresTbl.courseSlope,
+      numberOfHoles: scoresTbl.numberOfHoles,
+      adjustedGrossScore: scoresTbl.adjustedGrossScore,
+    })
+    .from(scoresTbl)
+    .where(
+      and(
+        ne(scoresTbl.courseName, 'Unknown Course'),
+        isNotNull(scoresTbl.courseRating),
+        isNotNull(scoresTbl.courseSlope),
+      ),
+    );
+  const candidates = new Map<string, Set<string>>();
+  for (const r of rows) {
+    const name = r.courseName.trim();
+    if (!name || name === 'Unknown Course') continue;
+    const sig = courseSignature(r.numberOfHoles, r.adjustedGrossScore, r.courseRating, r.courseSlope);
+    if (!sig) continue;
+    let set = candidates.get(sig);
+    if (!set) {
+      set = new Set();
+      candidates.set(sig, set);
+    }
+    set.add(name);
+  }
+  const unique = new Map<string, string>();
+  for (const [sig, names] of candidates) {
+    if (names.size === 1) unique.set(sig, names.values().next().value!);
+  }
+  return unique;
+}
+
+function resolveUnknownCourse(score: GhinScore, uniqueCourses: Map<string, string>): GhinScore {
+  if (score.courseName !== 'Unknown Course' || uniqueCourses.size === 0) return score;
+  const sig = courseSignature(
+    score.numberOfHoles,
+    score.adjustedGrossScore,
+    score.courseRating,
+    score.courseSlope,
+  );
+  const inferred = sig ? uniqueCourses.get(sig) : undefined;
+  return inferred ? { ...score, courseName: inferred } : score;
 }
 
 async function repairUnknownCourseFeedEvents(

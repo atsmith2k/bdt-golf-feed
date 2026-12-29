@@ -182,4 +182,19 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   assert.equal(repairedEvents.length, 1);
   assert.match(repairedEvents[0].headline, /COVERED BRIDGE GC/);
   assert.doesNotMatch(repairedEvents[0].headline, /Unknown Course/);
+
+  // Privacy-restricted score with no GHIN course name is inferred from unambiguous (holes, rating, slope).
+  scoresPayload = [{
+    id: 9002,
+    played_at: '2026-10',
+    adjusted_gross_score: 76,
+    score: 76,
+    net_score: 72,
+    course_rating: 70.7,
+    slope_rating: 132,
+    number_of_holes: 18,
+  }];
+  await syncGolfer('12345');
+  const inferredRow = (await db.select().from(scoresTbl)).find(s => s.id === '9002');
+  assert.equal(inferredRow?.courseName, 'COVERED BRIDGE GC');
 });
