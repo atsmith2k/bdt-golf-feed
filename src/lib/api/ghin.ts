@@ -121,54 +121,67 @@ function parseBoolish(value: unknown): boolean | undefined {
 /**
  * Get a golfer's scores.
  *
- * Uses the per-golfer envelope at `/golfers/{id}/scores.json`, which is
- * the only flavor of the scores API still available for non-self GHINs.
- * The flat `/scores.json?golfer_id=…` returns 401/AccessDenied for any
- * golfer other than the calling account.
+ * Prefers the `/scores.json?golfer_id=…&source=GHINcom` endpoint, which
+ * returns full course names (`course_display_value`, `course_name`,
+ * `facility_name`), exact play dates (`YYYY-MM-DD`), tee names, and
+ * `to_par_display_value`.
  *
- * The envelope splits scores into `recent_scores`, `revision_scores`,
- * `9_hole_score`, and `deleted_scores`; we union the first three (skipping
- * deleted), dedupe by score id, and sort newest-first by `played_at`.
- *
- * Note: `played_at` on this endpoint is `YYYY-MM` (no day component).
- * That's fine for sorting and display; downstream code that wants a day
- * needs to fall back to `posted_at` or treat the date as month-only.
+ * Falls back to the per-golfer envelope at `/golfers/{id}/scores.json`
+ * if `/scores.json` rejects the request or returns no scores. That
+ * fallback strips course names and day-of-month for other golfers, so
+ * it is only used when the primary endpoint is unavailable.
  */
 export async function getGolferScores(ghinNumber: string): Promise<GhinScore[]> {
+  let buckets: any[] = [];
+
   try {
     const response = await ghinApiClient.get<any>(
-      `/golfers/${encodeURIComponent(ghinNumber)}/scores.json?source=GHINcom`,
+      `/scores.json?golfer_id=${encodeURIComponent(ghinNumber)}&limit=25&offset=0&source=GHINcom`,
     );
-
-    const buckets: any[] = [];
-    const recent = response?.recent_scores?.scores;
-    const revision = response?.revision_scores?.scores;
-    const nineHole = response?.['9_hole_score']?.scores;
-    if (Array.isArray(recent)) buckets.push(...recent);
-    if (Array.isArray(revision)) buckets.push(...revision);
-    if (Array.isArray(nineHole)) buckets.push(...nineHole);
-
-    if (buckets.length === 0) return [];
-
-    const seen = new Set<string>();
-    const out: GhinScore[] = [];
-    for (const raw of buckets) {
-      const mapped = toGhinScore(raw);
-      if (!mapped.id || seen.has(mapped.id)) continue;
-      seen.add(mapped.id);
-      out.push(mapped);
+    if (Array.isArray(response?.scores) && response.scores.length > 0) {
+      buckets = response.scores.filter(
+        (raw: any) => String(raw?.status ?? '').toLowerCase() !== 'deleted',
+      );
     }
-
-    // Newest-first by played_at (string compare on YYYY-MM works here;
-    // ties broken by score id descending so duplicates collapse cleanly).
-    out.sort((a, b) => {
-      if (a.date === b.date) return a.id < b.id ? 1 : -1;
-      return a.date < b.date ? 1 : -1;
-    });
-    return out;
-  } catch (error: any) {
-    throw createGhinApiError(`Error fetching golfer scores: ${error.message}`);
+  } catch {
+    // Fall back to the per-golfer envelope below.
   }
+
+  if (buckets.length === 0) {
+    try {
+      const response = await ghinApiClient.get<any>(
+        `/golfers/${encodeURIComponent(ghinNumber)}/scores.json?source=GHINcom`,
+      );
+
+      const recent = response?.recent_scores?.scores;
+      const revision = response?.revision_scores?.scores;
+      const nineHole = response?.['9_hole_score']?.scores;
+      if (Array.isArray(recent)) buckets.push(...recent);
+      if (Array.isArray(revision)) buckets.push(...revision);
+      if (Array.isArray(nineHole)) buckets.push(...nineHole);
+    } catch (error: any) {
+      throw createGhinApiError(`Error fetching golfer scores: ${error.message}`);
+    }
+  }
+
+  if (buckets.length === 0) return [];
+
+  const seen = new Set<string>();
+  const out: GhinScore[] = [];
+  for (const raw of buckets) {
+    const mapped = toGhinScore(raw);
+    if (!mapped.id || seen.has(mapped.id)) continue;
+    seen.add(mapped.id);
+    out.push(mapped);
+  }
+
+  // Newest-first by played_at (ties broken by score id descending so
+  // duplicates collapse cleanly).
+  out.sort((a, b) => {
+    if (a.date === b.date) return a.id < b.id ? 1 : -1;
+    return a.date < b.date ? 1 : -1;
+  });
+  return out;
 }
 
 /**
@@ -256,7 +269,7 @@ function pickCourseName(raw: any): string {
     raw.club_name,
   ];
   for (const c of candidates) {
-    if (typeof c === 'string' && c.trim().length > 0) return c;
+    if (typeof c === 'string' && c.trim().length > 0) return c.trim();
   }
   return 'Unknown Course';
 }

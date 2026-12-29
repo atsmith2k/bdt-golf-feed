@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
 import {
   db,
   golfers,
@@ -277,10 +277,10 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
     );
   }
 
-  // --- New scores ---
-  const knownScoreIds = new Set(existingScores.map((s) => s.id));
+  // --- New scores + enrich existing placeholder rows ---
+  const existingById = new Map(existingScores.map((s) => [s.id, s]));
   const sortedNewScores = scoresResp
-    .filter((s) => !knownScoreIds.has(s.id))
+    .filter((s) => !existingById.has(s.id))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
   let newScoreCount = 0;
   if (sortedNewScores.length > 0) {
@@ -320,6 +320,52 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
         err instanceof Error ? err.message : err,
       );
     }
+  }
+
+  // Upgrade existing score rows that were previously stored with missing
+  // course names ("Unknown Course"), month-only dates, or missing metadata.
+  const enrichedById = new Map<string, ScoreRow>();
+  for (const s of scoresResp) {
+    const existing = existingById.get(s.id);
+    if (!existing) continue;
+    const patch: Partial<typeof scoresTbl.$inferInsert> = {};
+    if (
+      (existing.courseName === 'Unknown Course' || !existing.courseName.trim()) &&
+      s.courseName &&
+      s.courseName !== 'Unknown Course'
+    ) {
+      patch.courseName = s.courseName;
+    }
+    if (existing.datePlayed.length < 10 && s.date.length >= 10) {
+      patch.datePlayed = s.date;
+    }
+    if (!existing.teeColor && s.teeColor) {
+      patch.teeColor = s.teeColor;
+    }
+    if (!existing.toParDisplay && s.toParDisplay) {
+      patch.toParDisplay = s.toParDisplay;
+    }
+    if (!existing.holeDetails && s.holeDetails) {
+      patch.holeDetails = JSON.stringify(s.holeDetails);
+    }
+    if (!existing.roundStatistics && s.roundStatistics) {
+      patch.roundStatistics = JSON.stringify(s.roundStatistics);
+    }
+    if (Object.keys(patch).length > 0) {
+      try {
+        await db.update(scoresTbl).set(patch).where(eq(scoresTbl.id, existing.id));
+        enrichedById.set(existing.id, { ...existing, ...patch } as ScoreRow);
+      } catch (err) {
+        console.error(
+          `[sync] ${ghinNumber}: score enrich FAILED for ${existing.id}:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+  }
+  if (enrichedById.size > 0) {
+    console.log(`[sync] ${ghinNumber}: enriched ${enrichedById.size} existing score row(s)`);
+    await repairUnknownCourseFeedEvents(golfer.id, golfer.fullName, enrichedById);
   }
 
   // --- New revisions + revision-history events ---
@@ -685,6 +731,74 @@ async function getPublishedHandicapKeys(golferId: string): Promise<Set<string>> 
     }
   }
   return out;
+}
+
+async function repairUnknownCourseFeedEvents(
+  golferId: string,
+  fullName: string,
+  enrichedById: Map<string, ScoreRow>,
+): Promise<void> {
+  try {
+    const events = await db
+      .select({
+        id: feedEvents.id,
+        type: feedEvents.type,
+        headline: feedEvents.headline,
+        payload: feedEvents.payload,
+      })
+      .from(feedEvents)
+      .where(
+        and(
+          eq(feedEvents.golferId, golferId),
+          inArray(feedEvents.type, ['SCORE_POSTED', 'LOW_ROUND_ALERT']),
+        ),
+      );
+    let repaired = 0;
+    for (const ev of events) {
+      if (!ev.headline.includes('Unknown Course') || !ev.payload) continue;
+      let scoreId: string | null = null;
+      try {
+        const parsed = JSON.parse(ev.payload) as { scoreId?: unknown };
+        if (typeof parsed.scoreId === 'string') scoreId = parsed.scoreId;
+      } catch {
+        continue;
+      }
+      if (!scoreId) continue;
+      const updated = enrichedById.get(scoreId);
+      if (!updated || updated.courseName === 'Unknown Course') continue;
+
+      if (ev.type === 'SCORE_POSTED') {
+        const rebuilt = buildScorePostedEvent({ fullName }, scoreRowToGhinScore(updated));
+        await db
+          .update(feedEvents)
+          .set({
+            headline: rebuilt.headline,
+            details: rebuilt.details ?? null,
+            payload: rebuilt.payload ? JSON.stringify(rebuilt.payload) : ev.payload,
+            createdAt: parseDateOrNow(updated.datePlayed),
+          })
+          .where(eq(feedEvents.id, ev.id));
+        repaired += 1;
+      } else if (ev.type === 'LOW_ROUND_ALERT') {
+        await db
+          .update(feedEvents)
+          .set({
+            headline: ev.headline.replace('at Unknown Course', `at ${updated.courseName}`),
+            createdAt: parseDateOrNow(updated.datePlayed),
+          })
+          .where(eq(feedEvents.id, ev.id));
+        repaired += 1;
+      }
+    }
+    if (repaired > 0) {
+      console.log(`[sync] repaired ${repaired} Unknown Course feed event(s) for golfer ${golferId}`);
+    }
+  } catch (err) {
+    console.error(
+      `[sync] repairUnknownCourseFeedEvents FAILED for golfer ${golferId}:`,
+      err instanceof Error ? err.message : err,
+    );
+  }
 }
 
 async function getPublishedScoreIds(

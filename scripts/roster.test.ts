@@ -5,9 +5,9 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { drizzle } from 'drizzle-orm/pglite';
-import { db, golfers, schema } from '../src/lib/db';
+import { db, feedEvents, golfers, schema, scores as scoresTbl } from '../src/lib/db';
 import { listRequests, manageRoster } from '../src/lib/services/roster';
-import { syncAllGolfers, backfillRosterFeed } from '../src/lib/services/syncEngine';
+import { syncAllGolfers, syncGolfer, backfillRosterFeed } from '../src/lib/services/syncEngine';
 import { POST } from '../src/app/api/join/route';
 import { GET as profile } from '../src/app/api/roster/[ghin]/route';
 import { GET as roster } from '../src/app/api/roster/route';
@@ -32,6 +32,7 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   let token = '';
   let mailDown = false;
   let mailCount = 0;
+  let scoresPayload: object[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url.endsWith('/golfer_login.json')) return Response.json({ golfer_user_token: 'fixture' });
     if (url.includes('/golfers.json?')) {
@@ -40,6 +41,7 @@ test('manual profiles and one-use invitations with admin approval', async t => {
       assert.equal(ghin, '12345');
       return Response.json({ golfers: [{ ghin: '12345', first_name: 'Casey', last_name: 'Green', hi_display: '4.2' }] });
     }
+    if (url.includes('/scores.json?')) return Response.json({ scores: scoresPayload });
     if (url.includes('/golfers/12345/')) return Response.json({ handicap_revisions: [] });
     assert.equal(url, 'https://mail.invalid/send');
     if (mailDown) return new Response(null, { status: 502 });
@@ -135,4 +137,49 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   assert.equal(fallbackGolfer?.club, 'North');
   assert.equal(fallbackGolfer?.handicapIndexValue, -2.1);
   assert.equal((await syncAllGolfers()).length, 1);
+
+  // Syncing enriches existing "Unknown Course" score rows and repairs their feed events.
+  await db.insert(scoresTbl).values({
+    id: '9001',
+    golferId: linked!.id,
+    datePlayed: '2026-11',
+    courseName: 'Unknown Course',
+    score: 79,
+    adjustedGrossScore: 79,
+    netScore: 75,
+    courseRating: '70.7',
+    courseSlope: '132',
+    numberOfHoles: 18,
+  });
+  await db.insert(feedEvents).values({
+    golferId: linked!.id,
+    type: 'SCORE_POSTED',
+    headline: 'Casey Green shot a 79 (+8) at Unknown Course',
+    details: 'Played Nov 2026',
+    importance: 'MEDIUM',
+    payload: JSON.stringify({ scoreId: '9001', courseName: 'Unknown Course' }),
+  });
+  scoresPayload = [{
+    id: 9001,
+    played_at: '2026-11-08',
+    course_display_value: 'COVERED BRIDGE GC',
+    adjusted_gross_score: 79,
+    score: 79,
+    net_score: 75,
+    course_rating: 70.7,
+    slope_rating: 132,
+    tee_name: 'GOLD',
+    number_of_holes: 18,
+    to_par_display_value: '+7',
+  }];
+  await syncGolfer('12345');
+  const [enriched] = await db.select().from(scoresTbl);
+  assert.equal(enriched.courseName, 'COVERED BRIDGE GC');
+  assert.equal(enriched.datePlayed, '2026-11-08');
+  assert.equal(enriched.teeColor, 'GOLD');
+  assert.equal(enriched.toParDisplay, '+7');
+  const repairedEvents = (await db.select().from(feedEvents)).filter(e => e.type === 'SCORE_POSTED');
+  assert.equal(repairedEvents.length, 1);
+  assert.match(repairedEvents[0].headline, /COVERED BRIDGE GC/);
+  assert.doesNotMatch(repairedEvents[0].headline, /Unknown Course/);
 });
