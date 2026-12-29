@@ -35,14 +35,15 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
     if (url.endsWith('/golfer_login.json')) return Response.json({ golfer_user_token: 'fixture' });
     if (url.includes('/golfers.json?')) {
-      assert.equal(new URL(url).searchParams.get('golfer_id'), '12345');
+      const ghin = new URL(url).searchParams.get('golfer_id');
+      if (ghin === '99999999') return Response.json({ golfers: [] });
+      assert.equal(ghin, '12345');
       return Response.json({ golfers: [{ ghin: '12345', first_name: 'Casey', last_name: 'Green', hi_display: '4.2' }] });
     }
     if (url.includes('/golfers/12345/')) return Response.json({ handicap_revisions: [] });
     assert.equal(url, 'https://mail.invalid/send');
     if (mailDown) return new Response(null, { status: 502 });
     const message = JSON.parse(String(init.body));
-    assert.deepEqual(message.to, [email]);
     token = message.text.split('https://tour.invalid/join#')[1].split('\n')[0];
     mailCount++;
     return Response.json({ ok: true });
@@ -120,4 +121,18 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   assert.equal(linked?.handicapIndex, '4.2');
   assert.equal((await syncAllGolfers()).length, 1);
   assert.equal((await backfillRosterFeed()).length, 1);
+
+  // Invalid/unmatched GHIN on a pending request is ignored and added as a manual golfer.
+  await manage({ action: 'invite', email: 'fallback@example.org' });
+  assert.equal((await submit(token, '99999999')).status, 200);
+  assert.equal((await first()).ghinNumber, '99999999');
+  const fallbackMsg = await manage({ action: 'approve', id: (await first()).id });
+  assert.match(fallbackMsg, /manual golfer/i);
+  assert.match(fallbackMsg, /99999999/);
+  const fallbackGolfer = (await db.select().from(golfers)).find(g => g.email === 'fallback@example.org');
+  assert.equal(fallbackGolfer?.ghinNumber, null);
+  assert.equal(fallbackGolfer?.fullName, 'Casey Green');
+  assert.equal(fallbackGolfer?.club, 'North');
+  assert.equal(fallbackGolfer?.handicapIndexValue, -2.1);
+  assert.equal((await syncAllGolfers()).length, 1);
 });

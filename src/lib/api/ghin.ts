@@ -18,10 +18,18 @@ export function normalizeGhinNumber(input: string): string {
     : '';
 }
 
+/** True when a GHIN lookup failed because the number is invalid or has no matching golfer. */
+export function isGhinNotFoundError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: unknown; details?: { reason?: unknown } };
+  return err.code === 'GHIN_API_ERROR' &&
+    (err.details?.reason === 'NOT_FOUND' || err.details?.reason === 'INVALID_GHIN');
+}
+
 /** Resolve only the requested player, including off-season memberships. */
 export async function searchGolferByGhin(ghinNumber: string): Promise<GhinGolferDetails> {
   const resolvedGhin = normalizeGhinNumber(ghinNumber);
-  if (!resolvedGhin) throw createGhinApiError('Invalid GHIN number');
+  if (!resolvedGhin) throw createGhinApiError('Invalid GHIN number', { reason: 'INVALID_GHIN' });
   try {
     const response = await ghinApiClient.get<any>(
       '/golfers.json?from_ghin=true&per_page=25&page=1' +
@@ -31,7 +39,7 @@ export async function searchGolferByGhin(ghinNumber: string): Promise<GhinGolfer
       normalizeGhinNumber(String(row.ghin ?? row.ghin_number ?? row.golfer_id ?? '')) === resolvedGhin,
     );
     const golfer = matches?.find((row: any) => row.status?.toLowerCase() === 'active') ?? matches?.[0];
-    if (!golfer) throw createGhinApiError('No golfer found with that GHIN number.');
+    if (!golfer) throw createGhinApiError('No golfer found with that GHIN number.', { reason: 'NOT_FOUND' });
     const firstName = String(golfer.first_name ?? '').trim();
     const lastName = String(golfer.last_name ?? '').trim();
 

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { db, feedEvents, golfers, rosterRequests as requests } from '@/lib/db';
 import { formatHandicapIndex, parseHandicapIndex } from '@/lib/utils/format';
 import { createValidationError } from '@/lib/utils/error';
-import { normalizeGhinNumber, searchGolferByGhin } from '@/lib/api/ghin';
+import { isGhinNotFoundError, normalizeGhinNumber, searchGolferByGhin } from '@/lib/api/ghin';
 import { canEmailLinks, siteOrigin } from './session';
 import { isEmailConfigured, sendEmail } from './mailer';
 import { syncGolfer } from './syncEngine';
@@ -121,7 +121,16 @@ export async function manageRoster(req: Request, input: z.infer<typeof adminActi
     : [];
   if (input.action !== 'create' && !pending) throw stale();
   const address = input.action === 'create' ? input.email || null : pending.email;
-  const details = pending?.ghinNumber ? await searchGolferByGhin(pending.ghinNumber) : null;
+  let details = null;
+  let ignoredGhin: string | null = null;
+  if (pending?.ghinNumber) {
+    try {
+      details = await searchGolferByGhin(pending.ghinNumber);
+    } catch (err) {
+      if (!isGhinNotFoundError(err)) throw err;
+      ignoredGhin = pending.ghinNumber;
+    }
+  }
   const fields = details ? {
     firstName: details.firstName, lastName: details.lastName, fullName: details.fullName,
     ghinNumber: details.ghinNumber, club: details.club ?? null, handicapIndex: details.handicapIndex,
@@ -155,6 +164,9 @@ export async function manageRoster(req: Request, input: z.infer<typeof adminActi
   if (details) {
     try { await syncGolfer(details.ghinNumber); }
     catch { return 'Approved. The initial GHIN sync needs a retry from the roster.'; }
+  }
+  if (ignoredGhin) {
+    return fields.fullName + ' joined the roster as a manual golfer (GHIN ' + ignoredGhin + ' was not found and was ignored).';
   }
   return fields.fullName + ' joined the roster.';
 }

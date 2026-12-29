@@ -229,7 +229,7 @@ export function RosterConsole() {
             <h3 className="mt-2 break-words text-xl font-semibold">{r.firstName} {r.lastName}</h3>
             <p className="break-all text-sm">{r.email}</p>
             <p className="my-3 text-sm text-bdt-muted">{r.club || 'No club'} · Index {r.handicapIndex || 'NH'}</p>
-            {r.ghinNumber && <p className="mb-3 text-xs text-bdt-muted">Verify this number belongs to the applicant. Approval imports their public details from GHIN.</p>}
+            {r.ghinNumber && <p className="mb-3 text-xs text-bdt-muted">Verify this number belongs to the applicant. Approval imports their public details from GHIN, or adds them as a manual golfer if the number is not found.</p>}
             <button className={primary} onClick={() => decide(r, 'approve')}>Approve and add</button>
             <button className={secondary + ' ml-2'} onClick={() => decide(r, 'decline')}>Decline</button>
           </article>)}
