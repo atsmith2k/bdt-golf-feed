@@ -9,6 +9,7 @@ import { and, asc, desc, eq, inArray, isNotNull, notInArray, or, sql } from 'dri
 import { z } from 'zod';
 import {
   db,
+  cupDrafts,
   cupMatchPlayers,
   cupMatches,
   cupSeasons,
@@ -37,17 +38,17 @@ import type {
 // ---------------------------------------------------------------------------
 
 /** The newest active season, or failing that the newest season. */
-export async function getCurrentSeason(): Promise<CupSeason | null> {
-  const rows = await db.select().from(cupSeasons).orderBy(desc(cupSeasons.createdAt));
+export async function getCurrentSeason(ex: typeof db | Tx = db): Promise<CupSeason | null> {
+  const rows = await ex.select().from(cupSeasons).orderBy(desc(cupSeasons.createdAt));
   return rows.find((s) => s.status === 'ACTIVE') ?? rows[0] ?? null;
 }
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 /** A team row whose `name` is always something to call it. */
 type NamedTeam = CupTeam & { nameTbd: boolean };
 
-function captainIdsOf(team: Pick<CupTeam, 'captainId' | 'coCaptainId'>): string[] {
+export function captainIdsOf(team: Pick<CupTeam, 'captainId' | 'coCaptainId'>): string[] {
   return [team.captainId, team.coCaptainId].filter((id): id is string => !!id);
 }
 
@@ -75,7 +76,7 @@ async function nameTeams(ex: typeof db | Tx, rows: CupTeam[]): Promise<NamedTeam
   });
 }
 
-async function getTeams(seasonId: string, ex: typeof db | Tx = db): Promise<NamedTeam[]> {
+export async function getTeams(seasonId: string, ex: typeof db | Tx = db): Promise<NamedTeam[]> {
   const rows = await ex
     .select()
     .from(cupTeams)
@@ -280,6 +281,28 @@ export async function getCupAdminGolfers(): Promise<CupAdminGolferDTO[]> {
   }));
 }
 
+/**
+ * While the live draft is being picked it alone decides who is on which team;
+ * a change from elsewhere would leave the presentation screen and the pick
+ * order wrong. A rehearsal touches no teams, so it blocks nothing.
+ */
+async function requireNoRunningDraft(seasonId: string): Promise<void> {
+  const running = await db
+    .select({ id: cupDrafts.id })
+    .from(cupDrafts)
+    .where(
+      and(
+        eq(cupDrafts.seasonId, seasonId),
+        eq(cupDrafts.mode, 'REAL'),
+        inArray(cupDrafts.status, ['LIVE', 'PAUSED']),
+      ),
+    )
+    .limit(1);
+  if (running.length) {
+    throw createValidationError('The live draft is running. Use the live draft controls instead.');
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Season and team set-up (admins)
 // ---------------------------------------------------------------------------
@@ -327,7 +350,14 @@ export async function saveSeasonSetup(input: SeasonSetupInput): Promise<void> {
     if (found.length !== captainIds.length) throw createValidationError('Unknown captain.');
   }
 
-  const current = input.startNew ? null : await getCurrentSeason();
+  const live = await getCurrentSeason();
+  const current = input.startNew ? null : live;
+  if (live) {
+    const before = (await getTeams(live.id)).map((t) => captainIdsOf(t).sort().join());
+    const after = input.teams.map((t) => [...t.captainIds].sort().join());
+    // Names and colours may change mid-draft; who is on a team may not.
+    if (input.startNew || before.join('|') !== after.join('|')) await requireNoRunningDraft(live.id);
+  }
 
   await db.transaction(async (tx) => {
     let seasonId: string;
@@ -448,6 +478,7 @@ export async function setTeamMember(
 ): Promise<void> {
   const season = await getCurrentSeason();
   if (!season) throw createValidationError('Set up the season first.');
+  await requireNoRunningDraft(season.id);
 
   if (teamId === null) {
     const captained = await db
@@ -796,7 +827,7 @@ async function requireOpenSeason(): Promise<{ season: CupSeason; teams: NamedTea
  * applied one after the other and the feed stories are rebuilt from a settled
  * set of results.
  */
-async function lockSeason(tx: Tx, seasonId: string): Promise<void> {
+export async function lockSeason(tx: Tx, seasonId: string): Promise<void> {
   await tx
     .select({ id: cupSeasons.id })
     .from(cupSeasons)

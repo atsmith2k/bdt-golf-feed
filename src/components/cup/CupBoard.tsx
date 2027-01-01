@@ -15,6 +15,7 @@ import {
 import { FEED_KEY } from '@/lib/feedKey';
 import { describeStrokes } from '@/lib/cupStrokes';
 import { playerBreakdown, type SplitRow } from '@/lib/cupStats';
+import { DraftBanner } from '@/components/draft/DraftBanner';
 import { MatchForm } from './MatchForm';
 import { TeamDesk } from './TeamDesk';
 import { NotificationSettings } from './NotificationSettings';
@@ -405,6 +406,8 @@ export function CupBoard({ initialState, initialViewer }: Props) {
           )}
         </div>
       </div>
+
+      <DraftBanner />
 
       {!ready ? (
         <div className="bdt-card p-8 text-center text-bdt-muted">

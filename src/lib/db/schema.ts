@@ -398,6 +398,91 @@ export const pushSubscriptions = pgTable('PushSubscription', {
     .defaultNow(),
 });
 
+/**
+ * A live draft. A REAL draft writes each pick to CupTeamMember as it happens; a
+ * TEST draft (rehearsal) never leaves these tables and is deleted when closed.
+ *
+ * Left out of backups: seat tokens are live credentials, and the picks that
+ * matter are in CupTeamMember.
+ */
+export const cupDrafts = pgTable(
+  'CupDraft',
+  {
+    id: text('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    seasonId: text('seasonId')
+      .notNull()
+      .references(() => cupSeasons.id, { onDelete: 'cascade' }),
+    /** REAL | TEST */
+    mode: text('mode').notNull(),
+    /** LOBBY | LIVE | PAUSED | COMPLETE | CLOSED. At most one per season is not CLOSED. */
+    status: text('status').notNull().default('LOBBY'),
+    firstTeamId: text('firstTeamId')
+      .notNull()
+      .references(() => cupTeams.id, { onDelete: 'cascade' }),
+    /** SNAKE | ALTERNATE */
+    pickOrder: text('pickOrder').notNull().default('SNAKE'),
+    /** The pick clock; null for none. Running out only shows on screen. */
+    secondsPerPick: integer('secondsPerPick'),
+    turnStartedAt: timestamp('turnStartedAt', { withTimezone: true, mode: 'date' }),
+    /** How much of the turn had gone when the draft was paused. */
+    pausedElapsedMs: integer('pausedElapsedMs'),
+    /** Goes up with every change, so a screen can ignore a late, older answer. */
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('createdAt', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    oneOpen: uniqueIndex('CupDraft_open_season_key')
+      .on(t.seasonId)
+      .where(sql`${t.status} <> 'CLOSED'`),
+  }),
+);
+
+/** A team's place in a draft: its private join link and the device using it. */
+export const cupDraftSeats = pgTable(
+  'CupDraftSeat',
+  {
+    draftId: text('draftId')
+      .notNull()
+      .references(() => cupDrafts.id, { onDelete: 'cascade' }),
+    teamId: text('teamId')
+      .notNull()
+      .references(() => cupTeams.id, { onDelete: 'cascade' }),
+    /** Kept readable because the control room shows the link again on request. */
+    token: text('token').notNull().unique('CupDraftSeat_token_key'),
+    /** SHA-256 of the id of the one device that may pick for the team. */
+    deviceHash: text('deviceHash'),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'CupDraftSeat_pk', columns: [t.draftId, t.teamId] }),
+  }),
+);
+
+export const cupDraftPicks = pgTable(
+  'CupDraftPick',
+  {
+    draftId: text('draftId')
+      .notNull()
+      .references(() => cupDrafts.id, { onDelete: 'cascade' }),
+    pickNo: integer('pickNo').notNull(),
+    teamId: text('teamId')
+      .notNull()
+      .references(() => cupTeams.id, { onDelete: 'cascade' }),
+    golferId: text('golferId')
+      .notNull()
+      .references(() => golfers.id, { onDelete: 'cascade' }),
+    pickedAt: timestamp('pickedAt', { withTimezone: true, mode: 'date' }).notNull().defaultNow(),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'CupDraftPick_pk', columns: [t.draftId, t.pickNo] }),
+    oncePerGolfer: uniqueIndex('CupDraftPick_draftId_golferId_key').on(t.draftId, t.golferId),
+  }),
+);
+
+export type CupDraft = typeof cupDrafts.$inferSelect;
 export type CupSeason = typeof cupSeasons.$inferSelect;
 export type CupTeam = typeof cupTeams.$inferSelect;
 export type CupMatch = typeof cupMatches.$inferSelect;

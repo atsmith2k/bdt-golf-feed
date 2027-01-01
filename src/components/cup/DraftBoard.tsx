@@ -1,25 +1,16 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { teamOnTheClock, type DraftOrder } from '@/lib/draftOrder';
 import type { CupAdminGolferDTO, CupStateDTO } from '@/types/cup';
 
-type Order = 'SNAKE' | 'ALTERNATE';
 interface Settings {
   /** Index (0 or 1) of the team with the first pick. */
   first: number;
-  order: Order;
+  order: DraftOrder;
 }
 
 const DEFAULTS: Settings = { first: 0, order: 'SNAKE' };
-
-/** Which team (0 or 1) makes overall pick number `pick` (1-based). */
-export function teamOnTheClock(pick: number, settings: Settings): number {
-  const k = pick - 1;
-  if (settings.order === 'ALTERNATE') return (settings.first + k) % 2;
-  // Snake: 1-2, 2-1, 1-2...
-  const firstOfRound = Math.floor(k / 2) % 2 === 0 ? settings.first : 1 - settings.first;
-  return k % 2 === 0 ? firstOfRound : 1 - firstOfRound;
-}
 
 interface Props {
   seasonId: string;
@@ -125,7 +116,7 @@ export function DraftBoard({ seasonId, teams, golfers, assign }: Props) {
           <select
             value={effective.order}
             disabled={Boolean(firstPick && thirdPick)}
-            onChange={(e) => changeSettings({ ...effective, order: e.target.value as Order })}
+            onChange={(e) => changeSettings({ ...effective, order: e.target.value as DraftOrder })}
             className="bg-bdt-bg border border-bdt-border rounded-sm px-3 py-2 text-white text-sm disabled:opacity-60"
           >
             <option value="SNAKE">Snake (1-2, 2-1)</option>

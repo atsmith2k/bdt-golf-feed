@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import useSWR from 'swr';
 import {
   DEFAULT_TEAM_COLORS,
@@ -9,6 +9,7 @@ import {
   type GolferRole,
 } from '@/types/cup';
 import { DraftBoard } from './DraftBoard';
+import { LiveDraftPanel } from './LiveDraftPanel';
 
 const fetcher = async (url: string) => {
   const res = await fetch(url);
@@ -463,10 +464,16 @@ export function CupAdminPanel() {
   );
   const [message, setMessage] = useState<Message | null>(null);
 
+  const { mutate: reloadCup } = cup;
+  const { mutate: reloadAccess } = access;
+  const reload = useCallback(() => {
+    void reloadCup();
+    void reloadAccess();
+  }, [reloadCup, reloadAccess]);
+
   function changed(next: Message) {
     setMessage(next);
-    cup.mutate();
-    access.mutate();
+    reload();
   }
 
   // Only when there is nothing to show: a failed background refresh must not
@@ -508,15 +515,17 @@ export function CupAdminPanel() {
             <span className="bdt-rule" />
             DRAFT
           </h2>
-          <DraftBoard
-            seasonId={cup.data.season.id}
-            teams={cup.data.teams}
-            golfers={golfers}
-            assign={async (golferId, teamId, draftPick) => {
-              await send('/api/cup/admin/members', 'PUT', { golferId, teamId, draftPick });
-              await Promise.all([cup.mutate(), access.mutate()]);
-            }}
-          />
+          <LiveDraftPanel teams={cup.data.teams} onChanged={reload}>
+            <DraftBoard
+              seasonId={cup.data.season.id}
+              teams={cup.data.teams}
+              golfers={golfers}
+              assign={async (golferId, teamId, draftPick) => {
+                await send('/api/cup/admin/members', 'PUT', { golferId, teamId, draftPick });
+                await Promise.all([cup.mutate(), access.mutate()]);
+              }}
+            />
+          </LiveDraftPanel>
         </section>
       )}
 

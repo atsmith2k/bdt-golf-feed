@@ -30,6 +30,7 @@ Open <http://localhost:3000>. The server applies the database migrations itself 
 | --- | --- |
 | `npm run dev` / `build` / `start` | Develop, build the standalone server into `.next/standalone`, run it |
 | `npm run typecheck` / `lint` | `tsc --noEmit` / ESLint |
+| `npm run test:roster` / `test:draft` | Service tests on an in-memory Postgres |
 | `npm run db:generate` | Write a new `drizzle/*.sql` migration from `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations now (the server also does this on start) |
 | `npm run db:restore -- <dump.json>` | Load a backup into an empty database (see DEPLOYMENT.md) |
@@ -58,6 +59,7 @@ src/
     page.tsx                    # Public broadcast dashboard; renders the feed on the server
     roster/, roster/[ghin]/     # Roster and golfer profile pages
     ryder-cup/, ryder-cup/manage/  # Ryder Cup scoreboard and its admin set-up
+    draft/, draft/captain/      # Live draft: presentation screen, and a captain's device
     signin/, signin/verify/     # Golfer sign-in by emailed link
     admin/, admin/login/        # CMS shell and token gate
     favicon.ico, icon.png, apple-icon.png   # Generated from the logo
@@ -74,6 +76,7 @@ src/
       backfill/route.ts         # POST replay cached scores into the feed (admin)
       backfill/[ghin]/route.ts  # POST single golfer backfill (admin)
       announcements/route.ts    # POST manual breaking news (admin)
+      draft/                    # GET the live draft (public); captain/ for a team's device (join link)
       cup/                      # GET Ryder Cup state; matches (reporters); admin/* (season, teams, draft, roles, emails, recap)
       notifications/            # Push subscriptions, email choices, unsubscribe
       session/                  # Golfer sign-in: request a link, verify it, who am I, sign out
@@ -116,7 +119,12 @@ One season at a time, two teams, matches worth points (`src/lib/services/cup.ts`
 - **Feed**: each result is a `CUP_RESULT` story in the live feed and ticker, reworded if the result is corrected and removed if it is cleared. Every story carries the running score at that point, in the order results were reported, so correcting an early result rewords the later ones too.
 - **Closed seasons**: matches of a season marked complete cannot be changed until an admin reopens it.
 - **Winning total**: with "points to win" set, the scoreboard shows what each team still needs and how many points are on the schedule, and the result that gets a team there is flagged as clinching the cup.
-- **Draft**: the control room's draft board puts the team on the clock (snake or alternating order) and saves each pick with its number. Captains are on their teams already and are not picks.
+- **Live draft**: run from **Draft** in the control room. Each team gets a private join link (and QR code) for one phone, `/draft/captain#…`; the public `/draft` page is the presentation screen. Captains are on their teams already and are not picks.
+  - **Open a rehearsal** to try it: same golfers, links and screens, but nothing is written to the teams. One person can test it alone by joining with a phone and ticking "Pick at random for a team with no phone connected".
+  - **Open the real draft** makes new links. Each pick goes onto the team (`CupTeamMember.draftPick`) as it is made, and team changes from anywhere else are refused until the draft ends. Before it starts, set who picks first, the order (snake or alternating) and the pick clock. The clock never picks for anyone.
+  - The organiser can pause, undo the latest pick, pick for a team whose phone has died, or replace a link. A co-captain can open the same link and move the picks to their phone.
+  - Screens ask for the state every second (`src/components/draft/useDraft.ts`) and everything is in Postgres, so a refresh, a dropped connection or a server restart loses nothing. Do not deploy during a draft all the same.
+  - **Manual board** (under the same heading): the fallback that records picks from the control room alone.
 - **Strokes given**: a scheduled match with its players named shows the strokes given, worked out from each player's handicap index as it stood when they were put in the match. It is a guide (index, not course handicap). The allowances are constants at the top of `src/lib/cupStrokes.ts`: singles 100% of the difference, fourball 90% off the low player, foursomes 50% of the combined difference, scramble 35%/15% of the low/high player. Other formats show nothing.
 - **Player breakdowns**: tapping a player on the team tables shows their record by format, with each partner and against each opponent (`src/lib/cupStats.ts`).
 

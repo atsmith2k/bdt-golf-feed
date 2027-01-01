@@ -18,7 +18,9 @@ import type { Pool, PoolClient } from 'pg';
 // byte-identical.
 //
 // Sign-in links and sessions (AuthToken, Session) are left out on purpose:
-// they are short-lived, and after a restore golfers just sign in again.
+// they are short-lived, and after a restore golfers just sign in again. So are
+// live drafts (CupDraft and its seats and picks): their links are credentials,
+// and a real draft's picks are kept in CupTeamMember.
 export const BACKUP_TABLES = [
   ['Golfer', 'id'],
   ['RosterRequest', 'id'],

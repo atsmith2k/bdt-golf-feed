@@ -13,6 +13,7 @@
     "db:studio": "drizzle-kit studio",
     "db:push": "drizzle-kit push",
     "test:roster": "node --import tsx --test scripts/ghin-roster.test.ts scripts/roster.test.ts",
+    "test:draft": "node --import tsx --test scripts/draft.test.ts",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs"
   },
@@ -21,6 +22,7 @@
     "drizzle-orm": "0.45.4",
     "next": "16.4.6",
     "pg": "8.23.1",
+    "qrcode-generator": "2.0.4",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "swr": "2.5.1",

@@ -82,3 +82,59 @@ body::before {
   vertical-align: middle;
   border-radius: 1px;
 }
+
+/* ---- Live draft: the presentation screen ---- */
+
+.draft-pool {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(3rem, auto);
+}
+.draft-rows {
+  display: grid;
+  grid-auto-rows: minmax(2rem, auto);
+}
+
+/* On a projector everything fits one screen: rows share the height there is. */
+@media (min-width: 1024px) {
+  .draft-pool {
+    gap: 0.8vh;
+    grid-template-columns: repeat(var(--pool-cols, 3), minmax(0, 1fr));
+    grid-auto-rows: minmax(0, 11vh);
+  }
+  .draft-rows {
+    grid-auto-rows: minmax(0, 6vh);
+  }
+}
+
+@keyframes draft-wipe {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes draft-slam {
+  from { opacity: 0; transform: scale(1.6); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes draft-rise {
+  from { opacity: 0; transform: translateY(1.5rem); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes draft-glow {
+  from { background: rgba(229, 179, 53, 0.55); }
+  to { background: transparent; }
+}
+.draft-reveal { animation: draft-wipe 0.45s cubic-bezier(0.7, 0, 0.2, 1) both; }
+.draft-slam { animation: draft-slam 0.45s 0.35s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+.draft-rise { animation: draft-rise 0.4s 0.3s ease-out both; }
+/* Starts behind the announcement, so it is still glowing when that clears. */
+.draft-newest { animation: draft-glow 4s 6s ease-out both; }
+
+@media (prefers-reduced-motion: reduce) {
+  .draft-reveal,
+  .draft-slam,
+  .draft-rise,
+  .draft-newest {
+    animation: none;
+  }
+}
