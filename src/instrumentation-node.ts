@@ -112,7 +112,13 @@ function scheduleDailySync() {
         'select max("lastSyncedAt") as last, count(*)::int as n from "Golfer" where "ghinNumber" is not null',
       );
       const { last, n } = rows[0];
-      if (n > 0 && (!last || Date.now() - last.getTime() > CATCH_UP_AFTER_MS)) {
+      // Rounds stored before we kept the holes played: until a sync asks GHIN,
+      // a partial round among them still counts as 18.
+      const unconfirmed = await getPool().query(
+        `select 1 from "Score" s join "Golfer" g on g.id = s."golferId"
+         where s."holesPlayed" is null and g.active and g."ghinNumber" is not null limit 1`,
+      );
+      if (n > 0 && (!last || Date.now() - last.getTime() > CATCH_UP_AFTER_MS || unconfirmed.rowCount)) {
         await runRosterSync('catch-up after start');
       }
     } catch (err) {
