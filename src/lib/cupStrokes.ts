@@ -23,6 +23,12 @@ const SCRAMBLE_SHARES: Record<number, number[]> = {
   4: [0.25, 0.2, 0.15, 0.1],
 };
 
+/** The league's names for the standard games. */
+const SAME_AS: Record<string, string> = {
+  'best ball': 'fourball',
+  'alternate shot': 'foursomes',
+};
+
 interface Player {
   name: string;
   index: number;
@@ -53,7 +59,8 @@ export function describeStrokes(match: CupMatchDTO): string | null {
   if (a.length === 0 || b.length === 0) return null;
   if ([...a, ...b].some((p) => !Number.isFinite(p.index))) return null;
 
-  const format = match.format.trim().toLowerCase();
+  const played = match.format.trim().toLowerCase();
+  const format = SAME_AS[played] ?? played;
 
   if (format === 'singles' && a.length === 1 && b.length === 1) {
     const diff = Math.round(Math.abs(a[0].index - b[0].index) * SINGLES_ALLOWANCE);

@@ -1,12 +1,24 @@
 'use client';
 
 import { useState } from 'react';
+import useSWR from 'swr';
 import clsx from 'clsx';
-import { CUP_FORMATS, type CupMatchDTO, type CupTeamDTO } from '@/types/cup';
+import {
+  CUP_FORMATS,
+  KEY_MATCH_POINTS,
+  MATCH_POINTS,
+  formatCupDate,
+  formatCupPoints,
+  type CupMatchDTO,
+  type CupStateDTO,
+  type RecentRoundDTO,
+  type ViewerDTO,
+} from '@/types/cup';
 
 const INPUT =
   'w-full bg-bdt-bg border border-bdt-border rounded-sm px-3 py-2 text-white focus:border-bdt-red outline-none';
 const LABEL = 'text-[10px] font-mono uppercase tracking-widest text-bdt-muted';
+const OTHER = 'OTHER';
 
 function today(): string {
   const d = new Date();
@@ -14,8 +26,15 @@ function today(): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+const loadRounds = async (url: string): Promise<RecentRoundDTO[]> => {
+  const res = await fetch(url);
+  // Only a shortcut for filling in the date and course; do without it.
+  return res.ok ? (await res.json()).rounds : [];
+};
+
 interface Props {
-  teams: CupTeamDTO[];
+  state: CupStateDTO;
+  viewer: ViewerDTO;
   /** The match being reported or edited; omit to add a new one. */
   match?: CupMatchDTO;
   onSaved: () => void;
@@ -23,39 +42,61 @@ interface Props {
 }
 
 /**
- * One form for everything a reporter does to a match: add it, schedule it,
- * post its result, correct it or delete it. Only the format, the players and
- * who won are needed to post a result; the rest is optional.
+ * One form for a match, filled in after the round: who played, what, who won.
+ * A player posts and corrects their own matches. Captains, the committee and
+ * admins (`viewer.canReport`) can also schedule, set unusual points and delete.
  */
-export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
-  const presetLabels = CUP_FORMATS.map((f) => f.label as string);
-  const [format, setFormat] = useState(match?.format ?? 'Singles');
-  const [customFormat, setCustomFormat] = useState(
-    match && !presetLabels.includes(match.format),
+export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
+  const { teams } = state;
+  const full = viewer.canReport;
+  const names = CUP_FORMATS.map((f) => f.label);
+  const [game, setGame] = useState(
+    !match ? 'Singles' : names.includes(match.format) ? match.format : OTHER,
   );
-  const [points, setPoints] = useState(String(match?.points ?? 1));
-  const [selected, setSelected] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      (match?.sides ?? []).flatMap((s) => s.players.map((p) => [p.golferId, s.teamId])),
-    ),
-  );
-  // A team id, 'HALVED', or null for "not played yet".
+  const [otherGame, setOtherGame] = useState(match && !names.includes(match.format) ? match.format : '');
+  const [keyMatch, setKeyMatch] = useState(match?.keyMatch ?? false);
+  const [points, setPoints] = useState(String(match?.points ?? MATCH_POINTS));
+  const [selected, setSelected] = useState<Record<string, string>>(() => {
+    if (match) {
+      return Object.fromEntries(
+        match.sides.flatMap((s) => s.players.map((p) => [p.golferId, s.teamId])),
+      );
+    }
+    const own = teams.find((t) => t.members.some((m) => m.golferId === viewer.golferId));
+    return own && viewer.golferId && !full ? { [viewer.golferId]: own.id } : {};
+  });
+  // A team id, 'HALVED' (tied), or null for "not played yet".
   const [result, setResult] = useState<string | null>(
     match?.status === 'FINAL' ? (match.winnerTeamId ?? 'HALVED') : null,
   );
   const [margin, setMargin] = useState(match?.margin ?? '');
-  const [playDate, setPlayDate] = useState(match?.playDate ?? '');
+  const [playDate, setPlayDate] = useState(match ? (match.playDate ?? '') : full ? '' : today());
   const [course, setCourse] = useState(match?.course ?? '');
   const [sessionName, setSessionName] = useState(match?.sessionName ?? '');
   const [notes, setNotes] = useState(match?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { data: rounds = [] } = useSWR('/api/cup/rounds', loadRounds, { revalidateOnFocus: false });
 
-  const perSide = CUP_FORMATS.find((f) => f.label === format)?.perSide;
-  const countFor = (teamId: string) =>
-    Object.values(selected).filter((id) => id === teamId).length;
+  const format = game === OTHER ? otherGame.trim() : game;
+  const countFor = (teamId: string) => Object.values(selected).filter((id) => id === teamId).length;
+  const hadKeyMatch = new Set(
+    state.matches
+      .filter((m) => m.keyMatch && m.id !== match?.id)
+      .flatMap((m) => m.sides.flatMap((s) => s.players.map((p) => p.golferId))),
+  );
+  const nameOf = new Map(teams.flatMap((t) => t.members.map((m) => [m.golferId, m.fullName])));
+  const suggestions = rounds
+    .map((r) => ({ ...r, players: r.golferIds.filter((id) => selected[id]) }))
+    .filter((r) => r.players.length > 0)
+    .sort((x, y) => y.players.length - x.players.length || y.date.localeCompare(x.date))
+    .slice(0, 3);
+  const courses = [
+    ...new Set([...rounds.map((r) => r.courseName), ...state.matches.map((m) => m.course ?? '')]),
+  ].filter(Boolean);
 
   function togglePlayer(golferId: string, teamId: string) {
+    if (!full && golferId === viewer.golferId) return; // Players post matches they were in.
     setSelected((prev) => {
       const next = { ...prev };
       if (next[golferId]) delete next[golferId];
@@ -64,15 +105,22 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
     });
   }
 
+  function chooseKey(on: boolean) {
+    setKeyMatch(on);
+    setPoints(String(on ? KEY_MATCH_POINTS : MATCH_POINTS));
+  }
+
   const pointsValue = Number(points);
   const missingSide = teams.find((t) => countFor(t.id) === 0);
-  const problem = !format.trim()
-    ? 'Name the format.'
+  const problem = !format
+    ? 'Name the game.'
     : !(pointsValue > 0)
       ? 'Points must be more than zero.'
-      : result !== null && missingSide
-        ? `Pick who played for ${missingSide.name}.`
-        : null;
+      : result === null && !full
+        ? 'Pick who won, or that it was tied.'
+        : result !== null && missingSide
+          ? `Pick who played for ${missingSide.name}.`
+          : null;
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -80,27 +128,38 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
       setError(problem);
       return;
     }
+    const [a, b] = teams.map((t) => countFor(t.id));
+    if (result !== null && a !== b && !confirm(`The sides are uneven (${a} against ${b}). Post it anyway?`)) return;
+
     setBusy(true);
     setError(null);
-    try {
-      const body = {
-        format: format.trim(),
-        points: pointsValue,
-        players: Object.entries(selected).map(([golferId, teamId]) => ({ golferId, teamId })),
-        result,
-        margin: result && result !== 'HALVED' ? margin : null,
-        // A result with no date was played today.
-        playDate: playDate || (result !== null ? today() : null),
-        course,
-        sessionName,
-        notes,
-      };
+    const body = {
+      format,
+      keyMatch,
+      points: pointsValue,
+      players: Object.entries(selected).map(([golferId, teamId]) => ({ golferId, teamId })),
+      result,
+      margin: result && result !== 'HALVED' ? margin : null,
+      // A result with no date was played today.
+      playDate: playDate || (result !== null ? today() : null),
+      course,
+      sessionName,
+      notes,
+    };
+    const send = async (allowRepeat: boolean) => {
       const res = await fetch(match ? `/api/cup/matches/${match.id}` : '/api/cup/matches', {
         method: match ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify(match ? body : { ...body, allowRepeat }),
       });
-      const json = await res.json().catch(() => ({}));
+      return { res, json: await res.json().catch(() => ({})) };
+    };
+    try {
+      let { res, json } = await send(false);
+      if (json.code === 'ALREADY_POSTED') {
+        if (!confirm(`${json.error} Was this a second match?`)) return;
+        ({ res, json } = await send(true));
+      }
       if (!res.ok) throw new Error(json.error ?? 'Could not save the match.');
       onSaved();
     } catch (err) {
@@ -112,7 +171,10 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
 
   async function remove() {
     if (!match) return;
-    const what = match.status === 'FINAL' ? 'This removes the match and its points.' : 'This removes the match from the schedule.';
+    const what =
+      match.status === 'FINAL'
+        ? 'This removes the match and its points.'
+        : 'This removes the match from the schedule.';
     if (!confirm(`Delete this match? ${what}`)) return;
     setBusy(true);
     setError(null);
@@ -127,100 +189,36 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
     }
   }
 
+  const choice = (on: boolean) =>
+    clsx(
+      'min-h-12 px-3 py-2 rounded-sm border font-semibold text-sm leading-tight',
+      on ? 'bg-bdt-cream text-bdt-bg border-bdt-cream' : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
+    );
+  // What a match is worth was settled when it was arranged.
+  const worthLocked = !full && match !== undefined;
+
   return (
     <form onSubmit={save} className="bdt-card p-4 md:p-5 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3">
-        <h3 className="font-display tracking-[0.2em] text-xl text-bdt-cream">
-          <span className="bdt-rule" />
-          {match ? (match.status === 'FINAL' ? 'EDIT RESULT' : 'REPORT MATCH') : 'ADD MATCH'}
+        <h3 className="font-display tracking-[0.1em] text-2xl text-bdt-cream">
+          {match ? (match.status === 'FINAL' ? 'Edit result' : 'Post result') : full ? 'Add a match' : 'Post a result'}
         </h3>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="text-xs font-mono uppercase tracking-widest text-bdt-muted hover:text-bdt-cream"
-        >
+        <button type="button" onClick={onCancel} className="text-sm text-bdt-muted hover:text-bdt-cream">
           Cancel
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-4">
-        <div className="flex flex-col gap-2">
-          <span className={LABEL}>Format</span>
-          <div className="flex flex-wrap gap-2">
-            {presetLabels.map((label) => (
-              <button
-                key={label}
-                type="button"
-                aria-pressed={!customFormat && format === label}
-                onClick={() => {
-                  setCustomFormat(false);
-                  setFormat(label);
-                }}
-                className={clsx(
-                  'px-3 py-2 rounded-sm border font-display tracking-[0.15em] text-sm',
-                  !customFormat && format === label
-                    ? 'bg-bdt-cream text-bdt-bg border-bdt-cream'
-                    : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
-                )}
-              >
-                {label}
-              </button>
-            ))}
-            <button
-              type="button"
-              aria-pressed={customFormat}
-              onClick={() => {
-                setCustomFormat(true);
-                if (presetLabels.includes(format)) setFormat('');
-              }}
-              className={clsx(
-                'px-3 py-2 rounded-sm border font-display tracking-[0.15em] text-sm',
-                customFormat
-                  ? 'bg-bdt-cream text-bdt-bg border-bdt-cream'
-                  : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
-              )}
-            >
-              Other
-            </button>
-          </div>
-          {customFormat && (
-            <input
-              value={format}
-              onChange={(e) => setFormat(e.target.value)}
-              placeholder="Format name, e.g. Shamble"
-              maxLength={40}
-              aria-label="Format name"
-              className={INPUT}
-            />
-          )}
-        </div>
-        <label className="flex flex-col gap-2 sm:w-28">
-          <span className={LABEL}>Points</span>
-          <input
-            type="number"
-            inputMode="decimal"
-            min="0.5"
-            step="0.5"
-            value={points}
-            onChange={(e) => setPoints(e.target.value)}
-            className={`${INPUT} font-mono`}
-          />
-        </label>
-      </div>
-
       <div className="flex flex-col gap-2">
-        <span className={LABEL}>
-          Players{perSide ? ` · ${perSide} a side` : ''}
-        </span>
+        <span className={LABEL}>Who played</span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {teams.map((team) => (
-            <fieldset key={team.id} className="flex flex-col gap-2 min-w-0">
+            <fieldset key={team.id} className="min-w-0">
               <legend
-                className="font-display tracking-[0.15em] text-base text-white pl-2 border-l-4 mb-2"
+                className="font-display tracking-[0.08em] text-lg text-white pl-2 border-l-4 mb-2"
                 style={{ borderColor: team.color }}
               >
                 {team.name}
-                <span className="ml-2 text-xs font-mono text-bdt-muted">{countFor(team.id)} picked</span>
+                <span className="ml-2 text-xs font-mono text-bdt-muted">{countFor(team.id)}</span>
               </legend>
               {team.members.length === 0 ? (
                 <p className="text-sm text-bdt-muted">No players on this team yet.</p>
@@ -235,15 +233,15 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
                         aria-pressed={on}
                         onClick={() => togglePlayer(m.golferId, team.id)}
                         className={clsx(
-                          'px-3 py-2 rounded-sm border text-sm text-left',
-                          on ? 'text-white' : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
+                          'min-h-11 px-3 py-2 rounded-sm border text-sm text-left',
+                          on ? 'text-white font-semibold' : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
                         )}
                         style={on ? { backgroundColor: team.color, borderColor: team.color } : undefined}
                       >
                         {m.fullName}
-                        <span className={clsx('ml-2 font-mono text-xs', on ? 'text-white/80' : 'text-bdt-muted')}>
-                          {m.handicapIndex}
-                        </span>
+                        {keyMatch && hadKeyMatch.has(m.golferId) && (
+                          <span className="block text-xs opacity-80">Already had a Key Match</span>
+                        )}
                       </button>
                     );
                   })}
@@ -254,8 +252,48 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
         </div>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <label className="flex flex-col gap-2">
+          <span className={LABEL}>Game</span>
+          <select value={game} onChange={(e) => setGame(e.target.value)} className={`${INPUT} min-h-12 text-base`}>
+            {names.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+            <option value={OTHER}>Something else…</option>
+          </select>
+          {game === OTHER && (
+            <input
+              value={otherGame}
+              onChange={(e) => setOtherGame(e.target.value)}
+              placeholder="Name of the game"
+              maxLength={40}
+              aria-label="Name of the game"
+              className={`${INPUT} text-base`}
+            />
+          )}
+        </label>
+        <div className="flex flex-col gap-2">
+          <span className={LABEL}>Worth</span>
+          {worthLocked ? (
+            <p className="text-bdt-cream">
+              {keyMatch ? 'Key Match, ' : ''}
+              {formatCupPoints(pointsValue)} {pointsValue === 1 ? 'point' : 'points'}
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" aria-pressed={!keyMatch} onClick={() => chooseKey(false)} className={choice(!keyMatch)}>
+                Regular, {MATCH_POINTS} point
+              </button>
+              <button type="button" aria-pressed={keyMatch} onClick={() => chooseKey(true)} className={choice(keyMatch)}>
+                Key Match, {KEY_MATCH_POINTS} points
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
       <div className="flex flex-col gap-2">
-        <span className={LABEL}>Result · leave unpicked to put it on the schedule</span>
+        <span className={LABEL}>Who won{full ? ' · leave unpicked to put it on the schedule' : ''}</span>
         <div className="grid grid-cols-3 gap-2">
           {[teams[0], null, teams[1]].map((team) => {
             const value = team ? team.id : 'HALVED';
@@ -266,17 +304,10 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
                 type="button"
                 aria-pressed={on}
                 onClick={() => setResult(on ? null : value)}
-                className={clsx(
-                  'min-h-14 px-2 py-3 rounded-sm border font-display tracking-[0.12em] text-base leading-tight',
-                  on
-                    ? team
-                      ? 'text-white'
-                      : 'bg-bdt-cream text-bdt-bg border-bdt-cream'
-                    : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
-                )}
+                className={clsx(choice(on), 'min-h-14', on && team && '!text-white')}
                 style={on && team ? { backgroundColor: team.color, borderColor: team.color } : undefined}
               >
-                {team ? `${team.name} won` : 'Halved'}
+                {team ? team.name : 'Tied'}
               </button>
             );
           })}
@@ -288,42 +319,90 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
             placeholder="Margin, e.g. 3&2 or 1 up (optional)"
             maxLength={20}
             aria-label="Margin (optional)"
-            className={INPUT}
+            className={`${INPUT} text-base`}
           />
         )}
       </div>
 
-      <details className="group" open={Boolean(match && (match.course || match.sessionName || match.notes))}>
-        <summary className="cursor-pointer text-xs font-mono uppercase tracking-widest text-bdt-muted hover:text-bdt-cream">
-          Date, course and notes (optional)
-        </summary>
-        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="flex flex-col gap-3">
+        {suggestions.length > 0 && (
+          <div className="flex flex-col gap-2">
+            <span className={LABEL}>From their GHIN rounds</span>
+            <div className="flex flex-wrap gap-2">
+              {suggestions.map((r) => (
+                <button
+                  key={`${r.date}|${r.courseName}`}
+                  type="button"
+                  onClick={() => {
+                    setPlayDate(r.date);
+                    setCourse(r.courseName);
+                  }}
+                  className={clsx(choice(playDate === r.date && course === r.courseName), 'text-left')}
+                >
+                  {formatCupDate(r.date)}, {r.courseName}
+                  <span className="block text-xs font-normal opacity-80">
+                    {r.players.map((id) => nameOf.get(id)).join(', ')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="flex flex-col gap-1">
             <span className={LABEL}>Date</span>
             <input
               type="date"
               value={playDate}
               onChange={(e) => setPlayDate(e.target.value)}
-              className={`${INPUT} font-mono`}
+              className={`${INPUT} text-base`}
             />
           </label>
+          <label className="flex flex-col gap-1">
+            <span className={LABEL}>Course</span>
+            <input
+              value={course}
+              onChange={(e) => setCourse(e.target.value)}
+              list="cup-courses"
+              maxLength={80}
+              className={`${INPUT} text-base`}
+            />
+            <datalist id="cup-courses">
+              {courses.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </label>
+        </div>
+      </div>
+
+      <details open={Boolean(match && (match.sessionName || match.notes))}>
+        <summary className="cursor-pointer text-sm text-bdt-muted hover:text-bdt-cream">
+          {full ? 'Points, session and notes' : 'Session and notes'}
+        </summary>
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {full && (
+            <label className="flex flex-col gap-1">
+              <span className={LABEL}>Points, if not the usual</span>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0.5"
+                step="0.5"
+                value={points}
+                onChange={(e) => setPoints(e.target.value)}
+                className={`${INPUT} text-base`}
+              />
+            </label>
+          )}
           <label className="flex flex-col gap-1">
             <span className={LABEL}>Session</span>
             <input
               value={sessionName}
               onChange={(e) => setSessionName(e.target.value)}
-              placeholder="e.g. Week 3"
+              placeholder="e.g. Trip, morning"
               maxLength={40}
-              className={INPUT}
-            />
-          </label>
-          <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={LABEL}>Course</span>
-            <input
-              value={course}
-              onChange={(e) => setCourse(e.target.value)}
-              maxLength={80}
-              className={INPUT}
+              className={`${INPUT} text-base`}
             />
           </label>
           <label className="flex flex-col gap-1 sm:col-span-2">
@@ -333,14 +412,14 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
               onChange={(e) => setNotes(e.target.value)}
               maxLength={500}
               rows={2}
-              className={INPUT}
+              className={`${INPUT} text-base`}
             />
           </label>
         </div>
       </details>
 
       {error && (
-        <p role="alert" className="text-sm font-mono text-bdt-red">
+        <p role="alert" className="rounded-sm bg-bdt-red text-white px-3 py-2">
           {error}
         </p>
       )}
@@ -349,16 +428,16 @@ export function MatchForm({ teams, match, onSaved, onCancel }: Props) {
         <button
           type="submit"
           disabled={busy}
-          className="bg-bdt-red text-white px-5 py-3 font-display tracking-[0.2em] text-base rounded-sm disabled:opacity-50 hover:bg-bdt-redDeep transition-colors"
+          className="bg-bdt-red text-white px-6 py-3 font-semibold text-lg rounded-sm disabled:opacity-50 hover:bg-bdt-redDeep transition-colors"
         >
-          {busy ? 'Saving…' : result !== null ? 'Post result' : 'Save to schedule'}
+          {busy ? 'Saving…' : result !== null || !full ? 'Post result' : 'Save to schedule'}
         </button>
-        {match && (
+        {match && full && (
           <button
             type="button"
             onClick={remove}
             disabled={busy}
-            className="text-xs font-mono uppercase tracking-widest text-bdt-muted hover:text-bdt-red disabled:opacity-50"
+            className="text-sm text-bdt-muted hover:text-bdt-red disabled:opacity-50"
           >
             Delete match
           </button>

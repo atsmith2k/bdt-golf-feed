@@ -54,7 +54,8 @@ export const TABLES_ADDED_LATER: ReadonlySet<string> = new Set([
 // from JSON, where a missing column becomes NULL rather than its default, so
 // an older row needs these filled in. A value in the row always wins.
 const COLUMN_DEFAULTS: Record<string, Record<string, unknown>> = {
-  Golfer: { role: 'PLAYER', notifyResults: false, notifyWeekly: false, emailApproved: false },
+  Golfer: { role: 'PLAYER', notifyResults: false, notifyWeekly: false, emailApproved: false, active: true },
+  CupMatch: { keyMatch: false },
 };
 
 export const DUMP_FORMAT = 'bdt-golf-feed-dump';

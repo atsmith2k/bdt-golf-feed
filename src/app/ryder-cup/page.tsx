@@ -14,7 +14,16 @@ export const metadata = {
 // Rendered per request so the page arrives with the current score in it.
 export const dynamic = 'force-dynamic';
 
-const SIGNED_OUT: ViewerDTO = { signedIn: false, name: null, canReport: false, canManage: false, captainOfTeamId: null };
+const SIGNED_OUT: ViewerDTO = {
+  signedIn: false,
+  name: null,
+  golferId: null,
+  canReport: false,
+  canPost: false,
+  awaitingApproval: false,
+  canManage: false,
+  captainOfTeamId: null,
+};
 
 async function load(): Promise<{ state: CupStateDTO | null; viewer: ViewerDTO }> {
   try {

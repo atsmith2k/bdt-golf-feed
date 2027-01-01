@@ -6,12 +6,24 @@ export type GolferRole = 'PLAYER' | 'COMMITTEE' | 'ADMIN';
 export interface ViewerDTO {
   signedIn: boolean;
   name: string | null;
-  /** May add matches and report or correct results. */
+  golferId: string | null;
+  /** May add any match and report or correct any result. */
   canReport: boolean;
+  /** May post the results of matches they played in (true for every reporter). */
+  canPost: boolean;
+  /** Plays this season but cannot post until an admin approves their sign-in email. */
+  awaitingApproval: boolean;
   /** May set up the season, teams, emails and roles. */
   canManage: boolean;
   /** The team this golfer captains in the current season, if any. */
   captainOfTeamId: string | null;
+}
+
+/** Who is posting or changing a match. */
+export interface MatchActor {
+  golferId: string | null;
+  /** Captains, committee and admins: any match. Otherwise only ones they played in. */
+  anyMatch: boolean;
 }
 
 export interface CupRecordDTO {
@@ -19,7 +31,10 @@ export interface CupRecordDTO {
   won: number;
   lost: number;
   halved: number;
+  /** Points won. What a team is ranked on. */
   points: number;
+  /** Points won less points lost. What a player is ranked on. */
+  net: number;
 }
 
 export interface CupMemberDTO {
@@ -56,8 +71,9 @@ export interface CupMatchDTO {
   id: string;
   format: string;
   points: number;
+  keyMatch: boolean;
   status: 'SCHEDULED' | 'FINAL';
-  /** Null on a FINAL match means it was halved. */
+  /** Null on a FINAL match means it was tied. */
   winnerTeamId: string | null;
   margin: string | null;
   playDate: string | null;
@@ -66,6 +82,7 @@ export interface CupMatchDTO {
   notes: string | null;
   /** One entry per team, in scoreboard order. */
   sides: CupMatchSideDTO[];
+  reportedById: string | null;
   reportedByName: string | null;
   reportedAt: string | null;
 }
@@ -90,19 +107,75 @@ export interface CupAdminGolferDTO {
   handicapIndex: string;
   active: boolean;
   email: string | null;
+  /** False while the address is only the golfer's own claim. */
+  emailApproved: boolean;
   pendingEmail: string | null;
   role: GolferRole;
   teamId: string | null;
   draftPick: number | null;
 }
 
-/** Preset formats offered by the match form; any other text is allowed. */
-export const CUP_FORMATS = [
+/** The games the league plays; any other text is allowed. `perSide` is the usual number. */
+export const CUP_FORMATS: readonly { label: string; perSide: number }[] = [
   { label: 'Singles', perSide: 1 },
-  { label: 'Fourball', perSide: 2 },
-  { label: 'Foursomes', perSide: 2 },
+  { label: 'Best Ball', perSide: 2 },
+  { label: 'Low Ball / Total', perSide: 2 },
   { label: 'Scramble', perSide: 2 },
-] as const;
+  { label: 'Shamble', perSide: 2 },
+  { label: 'Alternate Shot', perSide: 2 },
+  { label: '20 Ball', perSide: 2 },
+  { label: '30 Ball', perSide: 3 },
+  { label: '40 Ball', perSide: 4 },
+  { label: 'Vegas', perSide: 2 },
+  { label: 'Stableford', perSide: 2 },
+  { label: 'Skins', perSide: 2 },
+  { label: 'Modified Four-Ball', perSide: 2 },
+  { label: 'Worst Ball Shamble', perSide: 2 },
+  { label: 'Bingo Bango Bongo', perSide: 2 },
+  { label: 'Chase the Rabbit', perSide: 2 },
+  { label: 'Red, White, Blue', perSide: 2 },
+];
+
+export const MATCH_POINTS = 1;
+export const KEY_MATCH_POINTS = 3;
+
+interface ScoredMatch {
+  status: string;
+  winnerTeamId: string | null;
+  points: number;
+}
+
+/** What a match adds to a team's score: all or nothing, and nothing for a tie. */
+export function pointsWon(match: ScoredMatch, teamId: string): number {
+  return match.status === 'FINAL' && match.winnerTeamId === teamId ? match.points : 0;
+}
+
+/** What a match does to a player's own total: a loss costs what a win pays. */
+export function netPoints(match: ScoredMatch, teamId: string): number {
+  if (match.status !== 'FINAL' || match.winnerTeamId === null) return 0;
+  return match.winnerTeamId === teamId ? match.points : -match.points;
+}
+
+/** 3 -> "+3", -1 -> "−1", 0 -> "0" */
+export function formatNet(value: number): string {
+  return value === 0 ? '0' : `${value > 0 ? '+' : '−'}${formatCupPoints(Math.abs(value))}`;
+}
+
+/** A Key Match between nobody but captains is the Captains' Match. */
+export function isCaptainsMatch(match: CupMatchDTO, teams: CupTeamDTO[]): boolean {
+  const captains = new Set(teams.flatMap((t) => t.captainIds));
+  return (
+    match.keyMatch &&
+    match.sides.every((s) => s.players.length > 0 && s.players.every((p) => captains.has(p.golferId)))
+  );
+}
+
+/** A day and course some of the players have a GHIN round for. */
+export interface RecentRoundDTO {
+  date: string;
+  courseName: string;
+  golferIds: string[];
+}
 
 /** 5.5 -> "5½", 0.5 -> "½", 3 -> "3". Other fractions keep their decimals. */
 export function formatCupPoints(value: number): string {

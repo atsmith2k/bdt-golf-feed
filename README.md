@@ -30,7 +30,7 @@ Open <http://localhost:3000>. The server applies the database migrations itself 
 | --- | --- |
 | `npm run dev` / `build` / `start` | Develop, build the standalone server into `.next/standalone`, run it |
 | `npm run typecheck` / `lint` | `tsc --noEmit` / ESLint |
-| `npm run test:roster` / `test:draft` / `test:rounds` | Service tests on an in-memory Postgres |
+| `npm run test:roster` / `test:draft` / `test:rounds` / `test:matches` | Service tests on an in-memory Postgres |
 | `npm run db:generate` | Write a new `drizzle/*.sql` migration from `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations now (the server also does this on start) |
 | `npm run db:restore -- <dump.json>` | Load a backup into an empty database (see DEPLOYMENT.md) |
@@ -114,8 +114,9 @@ One season at a time, two teams, matches worth points (`src/lib/services/cup.ts`
 - **Set-up** (admins): the season, team names, colours and captains, then who plays for which team, in the control room at `/admin` or at `/ryder-cup/manage`.
 - **Team names and captains**: a team can be left unnamed. Until it has a name it is called after its captains ("Team Smith / Jones"), or "Team 1" / "Team 2" with none, everywhere it appears. Each team can have two captains, who have the same say.
 - **Captains** see a "Your team" panel on `/ryder-cup` (`/api/cup/team`): they can name the team, change its colour, add a golfer who is on neither team and drop one of their own players. Moving a player between teams, and anyone who has already played, stays with admins.
-- **Matches** (captains, committee members, admins): **Add match or result** on `/ryder-cup`. A match needs a format and a point value; posting a result also needs at least one player a side and who won (or halved). Margin, date, course, session and notes are optional. A match saved without a result goes on the schedule and is reported later with one tap.
-- **Scoring**: the winner takes the match's points; a halved match splits them.
+- **Posting results**: entered after the round, never hole by hole. Any player whose sign-in an admin has approved can post a match they played in, and correct one they posted. Captains, committee members and admins can post, fix, schedule or delete any match, and set an unusual point value. A second result for the same players on the same day asks first, since two players often post the same match. Recent GHIN rounds of the chosen players are offered to fill in the date and course.
+- **Scoring**: a match is worth 1 point, a **Key Match** 3 (one per player in a season is the aim, not a limit; one between captains only shows as the Captains' Match). The winning team takes all of it and a tie pays nobody (`pointsWon`). A player's own total is net: a win adds the match's points and a loss takes them off (`netPoints`, both in `src/types/cup.ts`).
+- **Games**: the list in the form is `CUP_FORMATS` in `src/types/cup.ts`; any other name can be typed.
 - **Feed**: each result is a `CUP_RESULT` story in the live feed and ticker, reworded if the result is corrected and removed if it is cleared. Every story carries the running score at that point, in the order results were reported, so correcting an early result rewords the later ones too.
 - **Closed seasons**: matches of a season marked complete cannot be changed until an admin reopens it.
 - **Winning total**: with "points to win" set, the scoreboard shows what each team still needs and how many points are on the schedule, and the result that gets a team there is flagged as clinching the cup.
@@ -126,7 +127,7 @@ One season at a time, two teams, matches worth points (`src/lib/services/cup.ts`
   - The organiser can pause, undo the latest pick, pick for a team whose phone has died, or replace a link. A co-captain can open the same link and move the picks to their phone.
   - Screens ask for the state every second (`src/components/draft/useDraft.ts`) and everything is in Postgres, so a refresh, a dropped connection or a server restart loses nothing. Do not deploy during a draft all the same.
   - **Manual board** (under the same heading): the fallback that records picks from the control room alone.
-- **Strokes given**: a scheduled match with its players named shows the strokes given, worked out from each player's handicap index as it stood when they were put in the match. It is a guide (index, not course handicap). The allowances are constants at the top of `src/lib/cupStrokes.ts`: singles 100% of the difference, fourball 90% off the low player, foursomes 50% of the combined difference, scramble 35%/15% of the low/high player. Other formats show nothing.
+- **Strokes given**: a scheduled match with its players named shows the strokes given, worked out from each player's handicap index as it stood when they were put in the match. It is a guide (index, not course handicap). The allowances are constants at the top of `src/lib/cupStrokes.ts`: singles 100% of the difference, best ball (fourball) 90% off the low player, alternate shot (foursomes) 50% of the combined difference, scramble 35%/15% of the low/high player. Other formats show nothing.
 - **Player breakdowns**: tapping a player on the team tables shows their record by format, with each partner and against each opponent (`src/lib/cupStats.ts`).
 
 ### Notifications and the weekly recap

@@ -15,8 +15,9 @@ export interface CupNewsSide {
 export interface CupNewsInput {
   format: string;
   points: number;
+  keyMatch: boolean;
   margin: string | null;
-  /** Index into `sides` of the winner, or null when halved. */
+  /** Index into `sides` of the winner, or null when tied. */
   winner: 0 | 1 | null;
   sides: [CupNewsSide, CupNewsSide];
   /** The team this result takes to the winning total, if any. */
@@ -39,16 +40,15 @@ function scoreLine(sides: [CupNewsSide, CupNewsSide]): string {
 
 export function buildCupResultStory(input: CupNewsInput): { headline: string; details: string } {
   const [a, b] = input.sides;
-  const format = input.format.toLowerCase();
+  const format = `${input.format}${input.keyMatch ? ' Key Match' : ''}`;
   const pts = formatCupPoints(input.points);
   const unit = input.points === 1 ? 'point' : 'points';
   const clinch = input.clinchedBy ? `${input.clinchedBy} win the cup! • ` : '';
 
   if (input.winner === null) {
-    const each = formatCupPoints(input.points / 2);
     return {
-      headline: `Ryder Cup: ${sideLabel(a)} and ${sideLabel(b)} halve their ${format} match`,
-      details: `${clinch}${each} each • ${scoreLine(input.sides)}`,
+      headline: `Ryder Cup: ${sideLabel(a)} and ${sideLabel(b)} tie in ${format}`,
+      details: `No points • ${scoreLine(input.sides)}`,
     };
   }
 

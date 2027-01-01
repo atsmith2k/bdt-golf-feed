@@ -17,12 +17,12 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { cookies } from 'next/headers';
-import { db, authTokens, cupSeasons, cupTeams, golfers, sessions, type Golfer } from '@/lib/db';
+import { db, authTokens, cupSeasons, cupTeamMembers, cupTeams, golfers, sessions, type Golfer } from '@/lib/db';
 import { cleanEnv } from '@/lib/env';
 import { isAdminAuthenticated } from '@/lib/utils/auth';
 import { createUnauthorizedError, createValidationError } from '@/lib/utils/error';
 import { isEmailConfigured, sendEmail } from '@/lib/services/mailer';
-import type { ViewerDTO } from '@/types/cup';
+import type { MatchActor, ViewerDTO } from '@/types/cup';
 
 export const SESSION_COOKIE = 'bdt_session';
 
@@ -79,6 +79,16 @@ export function canEmailLinks(): boolean {
 async function holdsRole(golfer: Pick<Golfer, 'id' | 'role'>): Promise<boolean> {
   if (golfer.role !== 'PLAYER') return true;
   return (await activeCaptainTeamId(golfer.id)) !== null;
+}
+
+async function playsThisSeason(golferId: string): Promise<boolean> {
+  const rows = await db
+    .select({ teamId: cupTeamMembers.teamId })
+    .from(cupTeamMembers)
+    .innerJoin(cupSeasons, eq(cupSeasons.id, cupTeamMembers.seasonId))
+    .where(and(eq(cupSeasons.status, 'ACTIVE'), eq(cupTeamMembers.golferId, golferId)))
+    .limit(1);
+  return rows.length > 0;
 }
 
 /** The team this golfer captains (as either captain) in the active season. */
@@ -281,6 +291,8 @@ export interface Viewer {
   /** Holds the ADMIN_TOKEN cookie from /admin/login. */
   viaAdminToken: boolean;
   canReport: boolean;
+  canPost: boolean;
+  awaitingApproval: boolean;
   canManage: boolean;
   /** The team this golfer captains in the active season, if any. */
   captainOfTeamId: string | null;
@@ -290,10 +302,16 @@ export async function getViewer(): Promise<Viewer> {
   const viaAdminToken = await isAdminAuthenticated();
   const token = (await cookies()).get(SESSION_COOKIE)?.value;
 
-  let golfer: Viewer['golfer'] = null;
+  let golfer: (NonNullable<Viewer['golfer']> & Pick<Golfer, 'email' | 'emailApproved'>) | null = null;
   if (token) {
     const [row] = await db
-      .select({ id: golfers.id, fullName: golfers.fullName, role: golfers.role })
+      .select({
+        id: golfers.id,
+        fullName: golfers.fullName,
+        role: golfers.role,
+        email: golfers.email,
+        emailApproved: golfers.emailApproved,
+      })
       .from(sessions)
       .innerJoin(golfers, eq(golfers.id, sessions.golferId))
       .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
@@ -304,23 +322,44 @@ export async function getViewer(): Promise<Viewer> {
   const captainOfTeamId = golfer ? await activeCaptainTeamId(golfer.id) : null;
   const canManage = viaAdminToken || golfer?.role === 'ADMIN';
   const canReport = canManage || golfer?.role === 'COMMITTEE' || captainOfTeamId !== null;
-  return { golfer, viaAdminToken, canReport, canManage, captainOfTeamId };
+  // Posting speaks for the other players too, and a GHIN number (which is
+  // public) is enough to claim an unused profile, so an admin has to have
+  // vouched for the address. No address means an admin sent them the link.
+  const plays = golfer !== null && !canReport && (await playsThisSeason(golfer.id));
+  const trusted = golfer !== null && (golfer.emailApproved || golfer.email === null);
+  return {
+    golfer,
+    viaAdminToken,
+    canReport,
+    canPost: canReport || (plays && trusted),
+    awaitingApproval: plays && !trusted,
+    canManage,
+    captainOfTeamId,
+  };
 }
 
 export function toViewerDTO(viewer: Viewer): ViewerDTO {
   return {
     signedIn: Boolean(viewer.golfer) || viewer.viaAdminToken,
     name: viewer.golfer?.fullName ?? (viewer.viaAdminToken ? 'Admin' : null),
+    golferId: viewer.golfer?.id ?? null,
     canReport: viewer.canReport,
+    canPost: viewer.canPost,
+    awaitingApproval: viewer.awaitingApproval,
     canManage: viewer.canManage,
     captainOfTeamId: viewer.captainOfTeamId,
   };
 }
 
-export async function requireReporter(): Promise<Viewer> {
+/** Someone who may post a result. What they may post is checked with the match. */
+export async function requirePoster(): Promise<Viewer> {
   const viewer = await getViewer();
-  if (!viewer.canReport) {
-    throw createUnauthorizedError('Only captains, committee members and admins can do that.');
+  if (!viewer.canPost) {
+    throw createUnauthorizedError(
+      viewer.awaitingApproval
+        ? 'An admin has to approve your sign-in email before you can post results.'
+        : 'Sign in as one of the players to post a result.',
+    );
   }
   return viewer;
 }
@@ -329,4 +368,9 @@ export async function requireManager(): Promise<Viewer> {
   const viewer = await getViewer();
   if (!viewer.canManage) throw createUnauthorizedError('Only admins can do that.');
   return viewer;
+}
+
+/** Who is changing a match, for the match rules in cup.ts. */
+export function actorOf(viewer: Viewer): MatchActor {
+  return { golferId: viewer.golfer?.id ?? null, anyMatch: viewer.canReport };
 }

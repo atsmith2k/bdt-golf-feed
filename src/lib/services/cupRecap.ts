@@ -16,7 +16,7 @@ import { siteOrigin } from '@/lib/services/session';
 import { SYNC_TIME_ZONE } from '@/lib/syncSchedule';
 import {
   formatCupDate,
-  formatCupPoints,
+  formatCupPoints, formatNet, netPoints, pointsWon,
   sideNames,
   type CupMatchDTO,
   type CupStateDTO,
@@ -81,7 +81,7 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
       m.status === 'SCHEDULED' && m.playDate !== null && m.playDate > weekEnding && m.playDate <= nextEnd,
   );
 
-  // Points won this week, by team and by player.
+  // Points won this week by team, and net points by player.
   const weekPoints = new Map<string, number>([
     [a.id, 0],
     [b.id, 0],
@@ -89,11 +89,11 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
   const playerWeek = new Map<string, { name: string; points: number; wins: number }>();
   for (const m of played) {
     for (const side of m.sides) {
-      const gained = m.winnerTeamId === null ? m.points / 2 : m.winnerTeamId === side.teamId ? m.points : 0;
+      const gained = pointsWon(m, side.teamId);
       weekPoints.set(side.teamId, (weekPoints.get(side.teamId) ?? 0) + gained);
       for (const p of side.players) {
         const row = playerWeek.get(p.golferId) ?? { name: p.fullName, points: 0, wins: 0 };
-        row.points += gained;
+        row.points += netPoints(m, side.teamId);
         if (m.winnerTeamId === side.teamId) row.wins += 1;
         playerWeek.set(p.golferId, row);
       }
@@ -123,7 +123,7 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
   const details = [
     weekLine,
     star && star.points > 0
-      ? `Player of the week: ${star.name} (${formatCupPoints(star.points)} ${star.points === 1 ? 'pt' : 'pts'})`
+      ? `Player of the week: ${star.name} (${formatNet(star.points)})`
       : null,
     toGo,
     upcoming.length > 0
@@ -137,7 +137,7 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
     const names = `${sideNames(m, a.id)} vs ${sideNames(m, b.id)}`;
     const outcome =
       m.winnerTeamId === null
-        ? 'halved'
+        ? 'tied'
         : `${m.winnerTeamId === a.id ? a.name : b.name} won${m.margin ? ` ${m.margin}` : ''}`;
     return `  ${m.format} (${formatCupPoints(m.points)}): ${names} - ${outcome}`;
   });
@@ -155,7 +155,7 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
     played.length ? 'RESULTS' : 'No matches were played this week.',
     ...resultLines,
     ...(star && star.points > 0
-      ? ['', `Player of the week: ${star.name}, ${formatCupPoints(star.points)} ${star.points === 1 ? 'point' : 'points'}.`]
+      ? ['', `Player of the week: ${star.name}, ${formatNet(star.points)}.`]
       : []),
     ...(upcomingLines.length ? ['', 'COMING UP', ...upcomingLines] : []),
   ].join('\n');

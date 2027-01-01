@@ -5,7 +5,7 @@
 // matches); writes are called from the /api/cup routes after their
 // permission check.
 
-import { and, asc, desc, eq, inArray, isNotNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   db,
@@ -17,13 +17,20 @@ import {
   cupTeams,
   feedEvents,
   golfers,
+  scores,
   type CupMatch,
   type CupSeason,
   type CupTeam,
 } from '@/lib/db';
-import { createNotFoundError, createValidationError } from '@/lib/utils/error';
+import {
+  createConflictError,
+  createNotFoundError,
+  createUnauthorizedError,
+  createValidationError,
+} from '@/lib/utils/error';
 import { buildCupResultStory, type CupNewsSide } from '@/lib/services/cupNews';
 import { endAllSessions, normalizeEmail } from '@/lib/services/session';
+import { KEY_MATCH_POINTS, MATCH_POINTS, netPoints, pointsWon } from '@/types/cup';
 import type {
   CupAdminGolferDTO,
   CupMatchDTO,
@@ -31,6 +38,8 @@ import type {
   CupStateDTO,
   CupTeamDTO,
   GolferRole,
+  MatchActor,
+  RecentRoundDTO,
 } from '@/types/cup';
 
 // ---------------------------------------------------------------------------
@@ -86,20 +95,16 @@ export async function getTeams(seasonId: string, ex: typeof db | Tx = db): Promi
 }
 
 function emptyRecord(): CupRecordDTO {
-  return { played: 0, won: 0, lost: 0, halved: 0, points: 0 };
+  return { played: 0, won: 0, lost: 0, halved: 0, points: 0, net: 0 };
 }
 
-function addResult(record: CupRecordDTO, outcome: 'W' | 'L' | 'H', matchPoints: number) {
+function addResult(record: CupRecordDTO, match: CupMatch, teamId: string) {
   record.played += 1;
-  if (outcome === 'W') {
-    record.won += 1;
-    record.points += matchPoints;
-  } else if (outcome === 'L') {
-    record.lost += 1;
-  } else {
-    record.halved += 1;
-    record.points += matchPoints / 2;
-  }
+  if (match.winnerTeamId === null) record.halved += 1;
+  else if (match.winnerTeamId === teamId) record.won += 1;
+  else record.lost += 1;
+  record.points += pointsWon(match, teamId);
+  record.net += netPoints(match, teamId);
 }
 
 /** Scheduled matches first (soonest first), then results (newest first). */
@@ -172,11 +177,10 @@ export async function getCupState(): Promise<CupStateDTO> {
 
     if (isFinal) {
       for (const team of teams) {
-        const outcome = m.winnerTeamId === null ? 'H' : m.winnerTeamId === team.id ? 'W' : 'L';
-        addResult(teamRecords.get(team.id)!, outcome, m.points);
+        addResult(teamRecords.get(team.id)!, m, team.id);
         for (const p of players.filter((x) => x.teamId === team.id)) {
           if (!playerRecords.has(p.golferId)) playerRecords.set(p.golferId, emptyRecord());
-          addResult(playerRecords.get(p.golferId)!, outcome, m.points);
+          addResult(playerRecords.get(p.golferId)!, m, team.id);
         }
       }
     }
@@ -185,6 +189,7 @@ export async function getCupState(): Promise<CupStateDTO> {
       id: m.id,
       format: m.format,
       points: m.points,
+      keyMatch: m.keyMatch,
       status: isFinal ? 'FINAL' : 'SCHEDULED',
       winnerTeamId: m.winnerTeamId,
       margin: m.margin,
@@ -202,6 +207,7 @@ export async function getCupState(): Promise<CupStateDTO> {
             handicapIndexAtTime: p.handicapIndexAtTime,
           })),
       })),
+      reportedById: m.reportedById,
       reportedByName: m.reportedById ? (reporterName.get(m.reportedById) ?? null) : null,
       reportedAt: m.reportedAt ? m.reportedAt.toISOString() : null,
     };
@@ -256,6 +262,7 @@ export async function getCupAdminGolfers(): Promise<CupAdminGolferDTO[]> {
         handicapIndex: golfers.handicapIndex,
         active: golfers.active,
         email: golfers.email,
+        emailApproved: golfers.emailApproved,
         pendingEmail: golfers.pendingEmail,
         role: golfers.role,
       })
@@ -784,7 +791,9 @@ const isoDate = z
 
 const matchFields = {
   format: z.string().trim().min(1).max(40),
-  points: z.number().positive().max(100),
+  /** Left out: 1, or 3 for a Key Match. */
+  points: z.number().positive().max(100).optional(),
+  keyMatch: z.boolean(),
   playDate: isoDate,
   course: optionalText(80),
   sessionName: optionalText(40),
@@ -799,6 +808,9 @@ export const createMatchSchema = z.object({
   ...matchFields,
   players: matchFields.players.default([]),
   result: matchFields.result.default(null),
+  keyMatch: matchFields.keyMatch.default(false),
+  /** Post it even though the same players already have a result that day. */
+  allowRepeat: z.boolean().default(false),
 });
 export const updateMatchSchema = z.object(matchFields).partial();
 export type CreateMatchInput = z.infer<typeof createMatchSchema>;
@@ -819,13 +831,14 @@ async function checkPlayers(
   teams: NamedTeam[],
   players: MatchPlayerInput[],
   hasResult: boolean,
+  ex: typeof db | Tx = db,
 ): Promise<Map<string, string>> {
   const ids = players.map((p) => p.golferId);
   if (new Set(ids).size !== ids.length) {
     throw createValidationError('A golfer is listed twice in this match.');
   }
   const members = ids.length
-    ? await db
+    ? await ex
         .select({
           golferId: cupTeamMembers.golferId,
           teamId: cupTeamMembers.teamId,
@@ -893,23 +906,60 @@ async function loadMatchInSeason(tx: Tx, matchId: string, seasonId: string): Pro
   return match;
 }
 
-export async function createMatch(
-  input: CreateMatchInput,
-  reporterId: string | null,
-): Promise<string> {
+function requireOwnMatch(actor: MatchActor, players: MatchPlayerInput[]): void {
+  if (actor.anyMatch || players.some((p) => p.golferId === actor.golferId)) return;
+  throw createUnauthorizedError('You can only post matches you played in.');
+}
+
+/**
+ * The usual double entry: two players each post the match they just played.
+ * Rematches are allowed, even on the same day, so this asks rather than refuses.
+ */
+async function requireNotPosted(tx: Tx, seasonId: string, input: CreateMatchInput): Promise<void> {
+  if (!input.playDate) return;
+  const rows = await tx
+    .select({ matchId: cupMatches.id, golferId: cupMatchPlayers.golferId })
+    .from(cupMatches)
+    .innerJoin(cupMatchPlayers, eq(cupMatchPlayers.matchId, cupMatches.id))
+    .where(
+      and(
+        eq(cupMatches.seasonId, seasonId),
+        eq(cupMatches.status, 'FINAL'),
+        eq(cupMatches.playDate, input.playDate),
+      ),
+    );
+  const byMatch = new Map<string, string[]>();
+  for (const r of rows) byMatch.set(r.matchId, [...(byMatch.get(r.matchId) ?? []), r.golferId]);
+  const same = (ids: string[]) => [...ids].sort().join();
+  const wanted = same(input.players.map((p) => p.golferId));
+  if ([...byMatch.values()].some((ids) => same(ids) === wanted)) {
+    throw createConflictError(
+      'ALREADY_POSTED',
+      'A result for these players on that day has already been posted.',
+    );
+  }
+}
+
+export async function createMatch(input: CreateMatchInput, actor: MatchActor): Promise<string> {
   const { season, teams } = await requireOpenSeason();
   const outcome = resolveResult(teams, input.result);
   const isFinal = outcome.status === 'FINAL';
+  requireOwnMatch(actor, input.players);
+  if (!actor.anyMatch && !isFinal) throw createValidationError('Pick who won, or that it was tied.');
+  const standard = input.keyMatch ? KEY_MATCH_POINTS : MATCH_POINTS;
   const indexOf = await checkPlayers(season.id, teams, input.players, isFinal);
 
   return db.transaction(async (tx) => {
     await lockSeason(tx, season.id);
+    if (isFinal && !input.allowRepeat) await requireNotPosted(tx, season.id, input);
     const [created] = await tx
       .insert(cupMatches)
       .values({
         seasonId: season.id,
         format: input.format,
-        points: input.points,
+        // Only someone trusted with any match sets an unusual value.
+        points: actor.anyMatch ? (input.points ?? standard) : standard,
+        keyMatch: input.keyMatch,
         status: outcome.status,
         winnerTeamId: outcome.winnerTeamId,
         margin: isFinal ? (input.margin ?? null) : null,
@@ -917,7 +967,7 @@ export async function createMatch(
         course: input.course ?? null,
         sessionName: input.sessionName ?? null,
         notes: input.notes ?? null,
-        reportedById: isFinal ? reporterId : null,
+        reportedById: isFinal ? actor.golferId : null,
         reportedAt: isFinal ? new Date() : null,
       })
       .returning({ id: cupMatches.id });
@@ -939,7 +989,7 @@ export async function createMatch(
 export async function updateMatch(
   matchId: string,
   input: UpdateMatchInput,
-  reporterId: string | null,
+  actor: MatchActor,
 ): Promise<{ becameFinal: boolean }> {
   const { season, teams } = await requireOpenSeason();
 
@@ -958,7 +1008,15 @@ export async function updateMatch(
       .from(cupMatchPlayers)
       .where(eq(cupMatchPlayers.matchId, matchId));
     const players: MatchPlayerInput[] = input.players ?? existingPlayers;
-    const indexOf = await checkPlayers(season.id, teams, players, isFinal);
+    if (!actor.anyMatch) {
+      requireOwnMatch(actor, existingPlayers);
+      requireOwnMatch(actor, players);
+      if (match.status === 'FINAL' && match.reportedById !== actor.golferId) {
+        throw createUnauthorizedError('Someone else posted this. Ask a captain to correct it.');
+      }
+      if (!isFinal) throw createValidationError('Pick who won, or that it was tied.');
+    }
+    const indexOf = await checkPlayers(season.id, teams, players, isFinal, tx);
 
     const becameFinal = isFinal && match.status !== 'FINAL';
     // A margin describes one result; it does not carry over to a different one.
@@ -975,7 +1033,10 @@ export async function updateMatch(
       .update(cupMatches)
       .set({
         format: input.format ?? match.format,
-        points: input.points ?? match.points,
+        // What a match is worth was set when it was arranged.
+        ...(actor.anyMatch
+          ? { points: input.points ?? match.points, keyMatch: input.keyMatch ?? match.keyMatch }
+          : {}),
         status: outcome.status,
         winnerTeamId: outcome.winnerTeamId,
         margin,
@@ -983,7 +1044,7 @@ export async function updateMatch(
         course: input.course !== undefined ? input.course : match.course,
         sessionName: input.sessionName !== undefined ? input.sessionName : match.sessionName,
         notes: input.notes !== undefined ? input.notes : match.notes,
-        reportedById: !isFinal ? null : becameFinal ? reporterId : match.reportedById,
+        reportedById: !isFinal ? null : becameFinal ? actor.golferId : match.reportedById,
         reportedAt: !isFinal ? null : becameFinal ? new Date() : match.reportedAt,
       })
       .where(eq(cupMatches.id, matchId));
@@ -1009,7 +1070,8 @@ export async function updateMatch(
   });
 }
 
-export async function deleteMatch(matchId: string): Promise<void> {
+export async function deleteMatch(matchId: string, actor: MatchActor): Promise<void> {
+  if (!actor.anyMatch) throw createUnauthorizedError('Ask a captain to delete a match.');
   const { season } = await requireOpenSeason();
   await db.transaction(async (tx) => {
     await lockSeason(tx, season.id);
@@ -1086,9 +1148,7 @@ async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
   let clinched = false;
 
   for (const match of finals) {
-    const gained = teams.map((team) =>
-      match.winnerTeamId === null ? match.points / 2 : match.winnerTeamId === team.id ? match.points : 0,
-    );
+    const gained = teams.map((team) => pointsWon(match, team.id));
     running[0] += gained[0];
     running[1] += gained[1];
 
@@ -1111,6 +1171,7 @@ async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
       clinchedBy,
       format: match.format,
       points: match.points,
+      keyMatch: match.keyMatch,
       margin: match.margin,
       winner: match.winnerTeamId === null ? null : match.winnerTeamId === teams[0].id ? 0 : 1,
       sides,
@@ -1139,6 +1200,33 @@ async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
       .returning({ id: feedEvents.id });
     await tx.update(cupMatches).set({ feedEventId: event.id }).where(eq(cupMatches.id, match.id));
   }
+}
+
+const RECENT_ROUND_DAYS = 14;
+
+/** Days and courses the season's players have GHIN rounds for, newest first. */
+export async function getRecentRounds(): Promise<RecentRoundDTO[]> {
+  const season = await getCurrentSeason();
+  if (!season) return [];
+  const since = new Date(Date.now() - RECENT_ROUND_DAYS * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const rows = await db
+    .select({ date: scores.datePlayed, courseName: scores.courseName, golferId: scores.golferId })
+    .from(scores)
+    .innerJoin(
+      cupTeamMembers,
+      and(eq(cupTeamMembers.golferId, scores.golferId), eq(cupTeamMembers.seasonId, season.id)),
+    )
+    .where(and(gte(scores.datePlayed, since), ne(scores.courseName, 'Unknown Course')))
+    .orderBy(desc(scores.datePlayed));
+  const rounds = new Map<string, RecentRoundDTO>();
+  for (const { date, courseName, golferId } of rows) {
+    if (date.length !== 10) continue; // Some rows only have a month.
+    const key = `${date}|${courseName}`;
+    const round = rounds.get(key) ?? { date, courseName, golferIds: [] };
+    if (!round.golferIds.includes(golferId)) round.golferIds.push(golferId);
+    rounds.set(key, round);
+  }
+  return [...rounds.values()];
 }
 
 /** The feed story for a reported match, for notifications. */

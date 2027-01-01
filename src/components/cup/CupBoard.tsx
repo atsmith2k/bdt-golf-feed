@@ -7,6 +7,8 @@ import clsx from 'clsx';
 import {
   formatCupDate,
   formatCupPoints,
+  formatNet,
+  isCaptainsMatch,
   type CupMatchDTO,
   type CupStateDTO,
   type CupTeamDTO,
@@ -47,7 +49,7 @@ function Scoreboard({ state }: { state: CupStateDTO }) {
 
   let status: string;
   if (clinched && leader) status = `${leader.name} win the cup`;
-  else if (total === 0) status = 'No matches played yet';
+  else if (a.record.played === 0) status = 'No matches played yet';
   else if (!leader) status = 'All square';
   else status = `${leader.name} lead by ${formatCupPoints(Math.abs(a.points - b.points))}`;
 
@@ -74,7 +76,7 @@ function Scoreboard({ state }: { state: CupStateDTO }) {
               {formatCupPoints(team.points)}
             </span>
             <span className="text-xs font-mono text-bdt-muted">
-              {recordText(team.record)} <span className="hidden sm:inline">W-L-H</span>
+              {recordText(team.record)} <span className="hidden sm:inline">W-L-T</span>
             </span>
           </div>
         ))}
@@ -161,15 +163,16 @@ function SidePlayers({
 function MatchCard({
   match,
   teams,
-  canReport,
+  canEdit,
   onEdit,
 }: {
   match: CupMatchDTO;
   teams: CupTeamDTO[];
-  canReport: boolean;
+  canEdit: boolean;
   onEdit: (m: CupMatchDTO) => void;
 }) {
   const isFinal = match.status === 'FINAL';
+  const keyLabel = isCaptainsMatch(match, teams) ? 'Captains’ Match' : 'Key Match';
   // Strokes matter before the match, not after it.
   const strokes = isFinal ? null : describeStrokes(match);
   const meta = [
@@ -183,20 +186,21 @@ function MatchCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span className="bdt-chip bg-bdt-border text-white">{match.format}</span>
+          {match.keyMatch && <span className="bdt-chip bg-bdt-gold text-black">{keyLabel}</span>}
           <span className="text-xs font-mono text-bdt-muted">
             {formatCupPoints(match.points)} {match.points === 1 ? 'pt' : 'pts'}
           </span>
           {isFinal && match.winnerTeamId === null && (
-            <span className="bdt-chip bg-bdt-cream text-bdt-bg">Halved</span>
+            <span className="bdt-chip bg-bdt-cream text-bdt-bg">Tied</span>
           )}
         </div>
         <div className="flex items-center gap-3">
           {meta.length > 0 && (
             <span className="text-xs font-mono text-bdt-muted">{meta.join(' · ')}</span>
           )}
-          {canReport && (
+          {canEdit && (
             <button type="button" onClick={() => onEdit(match)} className={SMALL_BUTTON}>
-              {isFinal ? 'Edit' : 'Report'}
+              {isFinal ? 'Edit' : 'Post result'}
             </button>
           )}
         </div>
@@ -262,7 +266,7 @@ function PlayerDetail({ state, golferId, ghinNumber }: { state: CupStateDTO; gol
 function TeamTable({ team, state }: { team: CupTeamDTO; state: CupStateDTO }) {
   const [open, setOpen] = useState<string | null>(null);
   const members = [...team.members].sort(
-    (x, y) => y.record.points - x.record.points || y.record.won - x.record.won,
+    (x, y) => y.record.net - x.record.net || y.record.won - x.record.won,
   );
   return (
     <section className="bdt-card p-4 min-w-0">
@@ -285,8 +289,10 @@ function TeamTable({ team, state }: { team: CupTeamDTO; state: CupStateDTO }) {
             <tr>
               <th className="text-left py-1 font-normal">Player</th>
               <th className="text-right py-1 font-normal">Index</th>
-              <th className="text-right py-1 font-normal">W-L-H</th>
-              <th className="text-right py-1 font-normal">Pts</th>
+              <th className="text-right py-1 font-normal">W-L-T</th>
+              <th className="text-right py-1 font-normal" title="Points won less points lost">
+                Net
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -311,9 +317,11 @@ function TeamTable({ team, state }: { team: CupTeamDTO; state: CupStateDTO }) {
                     )}
                   </td>
                   <td className="py-2 text-right font-mono text-bdt-muted">{m.handicapIndex}</td>
-                  <td className="py-2 text-right font-mono text-bdt-cream">{recordText(m.record)}</td>
-                  <td className="py-2 text-right font-mono text-white">
-                    {formatCupPoints(m.record.points)}
+                  <td className="py-2 pl-3 text-right font-mono text-bdt-cream whitespace-nowrap">
+                    {recordText(m.record)}
+                  </td>
+                  <td className="py-2 pl-3 text-right font-mono text-white whitespace-nowrap">
+                    {formatNet(m.record.net)}
                   </td>
                 </tr>
                 {open === m.golferId && (
@@ -358,6 +366,13 @@ export function CupBoard({ initialState, initialViewer }: Props) {
     // The form renders at the top of the page; bring it into view on a phone.
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
+
+  // A player can post a match they are down for, and correct one they posted.
+  const canEdit = (m: CupMatchDTO) =>
+    viewer.canReport ||
+    (viewer.canPost &&
+      m.sides.some((s) => s.players.some((p) => p.golferId === viewer.golferId)) &&
+      (m.status === 'SCHEDULED' || m.reportedById === viewer.golferId));
 
   async function signOut() {
     await fetch('/api/session', { method: 'DELETE' });
@@ -424,10 +439,11 @@ export function CupBoard({ initialState, initialViewer }: Props) {
         </div>
       ) : (
         <>
-          {editing !== null && viewer.canReport ? (
+          {editing !== null && viewer.canPost ? (
             <MatchForm
               key={editing === 'new' ? 'new' : editing.id}
-              teams={state.teams}
+              state={state}
+              viewer={viewer}
               match={editing === 'new' ? undefined : editing}
               onCancel={() => setEditing(null)}
               onSaved={() => {
@@ -438,15 +454,22 @@ export function CupBoard({ initialState, initialViewer }: Props) {
               }}
             />
           ) : (
-            viewer.canReport && (
+            viewer.canPost && (
               <button
                 type="button"
                 onClick={() => openForm('new')}
                 className="bg-bdt-red text-white px-5 py-3 font-display tracking-[0.2em] text-lg rounded-sm hover:bg-bdt-redDeep transition-colors self-start"
               >
-                + Add match or result
+                {viewer.canReport ? 'Add a match or result' : 'Post a result'}
               </button>
             )
+          )}
+
+          {viewer.awaitingApproval && (
+            <p className="bdt-card p-4 text-bdt-cream">
+              You can post your own results once an admin approves your sign-in email. Ask a captain or
+              committee member to post one in the meantime.
+            </p>
           )}
 
           {myTeam && <TeamDesk key={myTeam.id} team={myTeam} onChanged={() => mutate()} />}
@@ -465,7 +488,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
                     key={m.id}
                     match={m}
                     teams={state.teams}
-                    canReport={viewer.canReport}
+                    canEdit={canEdit(m)}
                     onEdit={openForm}
                   />
                 ))}
@@ -480,7 +503,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
             </h3>
             {results.length === 0 ? (
               <div className="bdt-card p-6 text-center text-bdt-muted">
-                No results yet. They show up here as soon as a captain reports one.
+                No results yet. They show up here as soon as someone posts one.
               </div>
             ) : (
               <ol className="flex flex-col gap-3">
@@ -489,7 +512,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
                     key={m.id}
                     match={m}
                     teams={state.teams}
-                    canReport={viewer.canReport}
+                    canEdit={canEdit(m)}
                     onEdit={openForm}
                   />
                 ))}

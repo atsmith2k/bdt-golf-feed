@@ -36,6 +36,11 @@ export function createNotFoundError(message = 'Not found'): AppError {
   return makeError('NOT_FOUND', message, 404);
 }
 
+/** The request is fine but clashes with what is there; `code` says how. */
+export function createConflictError(code: string, message: string): AppError {
+  return makeError(code, message, 409);
+}
+
 export function isAppError(err: unknown): err is AppError {
   return err instanceof Error && typeof (err as AppError).code === 'string';
 }

@@ -322,11 +322,13 @@ export const cupMatches = pgTable(
       .references(() => cupSeasons.id, { onDelete: 'cascade' }),
     /** Free text: "Singles", "Fourball", "Foursomes", "Scramble" or anything else. */
     format: text('format').notNull(),
-    /** Points the match is worth: all to the winner, split when halved. */
+    /** Points the match is worth: all to the winner, none to anyone when tied. */
     points: doublePrecision('points').notNull().default(1),
+    /** A 3-point match. Each player should have one in a season. */
+    keyMatch: boolean('keyMatch').notNull().default(false),
     /** SCHEDULED | FINAL */
     status: text('status').notNull().default('SCHEDULED'),
-    /** The winner of a FINAL match. Null on a FINAL match means halved. */
+    /** The winner of a FINAL match. Null on a FINAL match means tied. */
     winnerTeamId: text('winnerTeamId').references(() => cupTeams.id, { onDelete: 'set null' }),
     /** Optional, e.g. "3&2" or "1 up". */
     margin: text('margin'),

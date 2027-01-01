@@ -331,6 +331,22 @@ function GolferRow({
                 Save
               </button>
             )}
+            {golfer.email && !golfer.emailApproved && !emailChanged && (
+              <button
+                type="button"
+                disabled={busy}
+                title="They claimed this address themselves. Approve it to let them post results."
+                onClick={() =>
+                  run(async () => {
+                    await access({ email: golfer.email });
+                    return `${golfer.fullName}: email approved. They can post their own results.`;
+                  })
+                }
+                className={OUTLINE_BUTTON}
+              >
+                Approve
+              </button>
+            )}
             <button
               type="button"
               disabled={busy}
@@ -555,8 +571,9 @@ export function CupAdminPanel() {
           )}
         </div>
         <p className="text-xs font-mono text-bdt-muted">
-          Captains, committee members and admins can add matches and report results. Each team can
-          have two captains, set here or in the season above.{' '}
+          Players can post their own results once their sign-in email is approved. Captains,
+          committee members and admins can post or fix any. Each team can have two captains, set
+          here or in the season above.{' '}
           {access.data.emailConfigured
             ? 'Sign-in links are sent by email.'
             : 'Email is not configured on this server, so sign-in links are not sent: use “Get link” and send it to the golfer yourself.'}
