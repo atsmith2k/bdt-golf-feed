@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import qrcode from 'qrcode-generator';
 import { clockStopped, ConnectionDot, PickClock, teamOnClock } from '@/components/draft/parts';
 import { requestJson, useDraft } from '@/components/draft/useDraft';
 import type { DraftOrder } from '@/lib/draftOrder';
+import { soundForPick, soundTitle, soundUrl } from '@/lib/draftSounds';
 import type { DraftAction } from '@/lib/services/draft';
 import type { AdminDraftResponse, DraftDTO, DraftMode, DraftTeamDTO } from '@/types/draft';
 import type { CupTeamDTO } from '@/types/cup';
@@ -172,6 +173,39 @@ function TeamLink({
         </div>
       </div>
     </div>
+  );
+}
+
+/** What each pick will sound like, to check before the day. Plays on this device only. */
+function PickSoundList({ total }: { total: number }) {
+  const player = useRef<HTMLAudioElement | null>(null);
+  return (
+    <details>
+      <summary className="cursor-pointer text-sm text-bdt-cream">Pick sounds: hear them here</summary>
+      <p className="mt-2 text-sm text-bdt-muted">
+        They play on the presentation screen once someone clicks “Turn on sound” there.
+      </p>
+      <ol className="mt-3 flex flex-wrap gap-2">
+        {Array.from({ length: total }, (_, i) => {
+          const name = soundForPick(i + 1, total - i - 1);
+          return (
+            <li key={i}>
+              <button
+                type="button"
+                className={QUIET}
+                onClick={() => {
+                  player.current?.pause();
+                  player.current = new Audio(soundUrl(name));
+                  void player.current.play().catch(() => {});
+                }}
+              >
+                {i + 1}. {soundTitle(name)}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </details>
   );
 }
 
@@ -501,6 +535,8 @@ function Controls({
           Pick at random for a team with no phone connected (keep this page open)
         </label>
       )}
+
+      <PickSoundList total={draft.picks.length + draft.pool.length} />
 
       {draft.status !== 'COMPLETE' && (
         <>

@@ -1,12 +1,13 @@
 // The live draft against an in-memory Postgres (PGlite): order, seats, rehearsals, undo.
 import assert from 'node:assert/strict';
 import { beforeEach, afterEach, test } from 'node:test';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { drizzle } from 'drizzle-orm/pglite';
 import { cupTeamMembers, db, golfers, schema } from '../src/lib/db';
 import { teamOnTheClock } from '../src/lib/draftOrder';
+import { DRAFT_SOUNDS, soundForPick } from '../src/lib/draftSounds';
 import { getCupState, saveSeasonSetup, setGolferAccess, setTeamMember, updateTeamIdentity } from '../src/lib/services/cup';
 import {
   getAdminDraft,
@@ -76,6 +77,19 @@ test('order of picks', () => {
   assert.equal(run('SNAKE', 0), '011001');
   assert.equal(run('SNAKE', 1), '100110');
   assert.equal(run('ALTERNATE', 1), '101010');
+});
+
+test('a sound for every pick', () => {
+  const all = Array.from({ length: 22 }, (_, i) => soundForPick(i + 1, 21 - i));
+  assert.deepEqual([all[0], all[1], all[20], all[21]], ['holy-shit', 'fah', 'snoring', 'damn']);
+  assert.equal(new Set(all).size, 22, 'no repeats in a 22-pick draft');
+  // A bigger or smaller draft still ends the same way.
+  for (const n of [1, 2, 3, 30]) {
+    const picks = Array.from({ length: n }, (_, i) => soundForPick(i + 1, n - 1 - i));
+    assert.ok(picks.every((s) => DRAFT_SOUNDS.includes(s)));
+    assert.equal(picks.at(-1), 'damn');
+  }
+  for (const name of DRAFT_SOUNDS) assert.ok(existsSync(`public/draft-sounds/${name}.mp3`), name);
 });
 
 test('a real draft from two phones, start to finish', async () => {

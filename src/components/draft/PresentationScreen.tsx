@@ -15,28 +15,13 @@ import {
   splitName,
   teamOnClock,
 } from './parts';
+import { soundForPick } from '@/lib/draftSounds';
+import { openPickSounds, type PickSounds } from './pickSounds';
 import { requestJson, useDraft, useWakeLock } from './useDraft';
 
 const REVEAL_MS = 6500;
 const load = () => requestJson<DraftResponse>('/api/draft');
 const pickKey = (p: DraftPickDTO) => `${p.pickNo}:${p.pickedAt}`;
-
-/** Three rising notes. Browsers only allow sound after a click, hence the button. */
-function playChime(audio: AudioContext) {
-  [392, 523.25, 783.99].forEach((frequency, i) => {
-    const at = audio.currentTime + i * 0.16;
-    const tone = audio.createOscillator();
-    const volume = audio.createGain();
-    tone.type = 'triangle';
-    tone.frequency.value = frequency;
-    volume.gain.setValueAtTime(0.0001, at);
-    volume.gain.exponentialRampToValueAtTime(0.35, at + 0.02);
-    volume.gain.exponentialRampToValueAtTime(0.0001, at + 0.9);
-    tone.connect(volume).connect(audio.destination);
-    tone.start(at);
-    tone.stop(at + 1);
-  });
-}
 
 /** The whole screen announces a pick for a few seconds. */
 function Reveal({ pick, team }: { pick: DraftPickDTO; team: DraftTeamDTO }) {
@@ -295,7 +280,7 @@ const TOOL =
 export function PresentationScreen() {
   const [reveal, setReveal] = useState<DraftPickDTO | null>(null);
   const [sound, setSound] = useState(false);
-  const audio = useRef<AudioContext | null>(null);
+  const sounds = useRef<PickSounds | null>(null);
   const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const onChange = useCallback((next: DraftResponse, previous: DraftResponse | null) => {
@@ -307,24 +292,29 @@ export function PresentationScreen() {
     const isNew = latest && !before.picks.some((p) => pickKey(p) === pickKey(latest));
     if (isNew) {
       setReveal(latest);
-      if (audio.current) playChime(audio.current);
+      sounds.current?.play(soundForPick(latest.pickNo, next.draft.upcoming.length));
       clearTimeout(hideTimer.current);
       hideTimer.current = setTimeout(() => setReveal(null), REVEAL_MS);
     }
   }, []);
-  useEffect(() => () => clearTimeout(hideTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(hideTimer.current);
+      sounds.current?.close();
+    },
+    [],
+  );
 
   const { data, offset, offline } = useDraft(load, onChange);
   useWakeLock();
 
   function toggleSound() {
-    if (audio.current) {
-      void audio.current.close();
-      audio.current = null;
+    if (sounds.current) {
+      sounds.current.close();
+      sounds.current = null;
       setSound(false);
     } else {
-      audio.current = new AudioContext();
-      playChime(audio.current);
+      sounds.current = openPickSounds();
       setSound(true);
     }
   }
@@ -369,8 +359,14 @@ export function PresentationScreen() {
                 <span className="sr-only">{t.connected ? ' connected' : ' not connected'}</span>
               </span>
             ))}
-          <button type="button" onClick={toggleSound} className={TOOL} aria-pressed={sound}>
-            {sound ? 'Sound on' : 'Sound off'}
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-pressed={sound}
+            // Off is easy to miss and has to be clicked on this screen, so it stands out.
+            className={sound ? TOOL : 'rounded-sm bg-bdt-gold text-black font-bold px-3 py-1 text-sm'}
+          >
+            {sound ? 'Sound on' : 'Turn on sound'}
           </button>
           <button type="button" onClick={toggleFullscreen} className={clsx(TOOL, 'hidden md:block')}>
             Full screen
