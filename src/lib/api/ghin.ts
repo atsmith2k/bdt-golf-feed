@@ -9,6 +9,7 @@ import {
 } from '@/types/golf';
 import { createGhinApiError } from '@/lib/utils/error';
 import { parseHandicapIndex } from '@/lib/utils/format';
+import { countPlayedHoles } from '@/lib/utils/rounds';
 
 /** GHIN rejects zero-padded IDs. Only accept digits and common separators. */
 export function normalizeGhinNumber(input: string): string {
@@ -185,6 +186,22 @@ export async function getGolferScores(ghinNumber: string): Promise<GhinScore[]> 
 }
 
 /**
+ * Holes played per score id, over the golfer's latest 150 rounds: for filling
+ * in rounds stored before we kept it, which the normal 25-round sync is past.
+ */
+export async function getGolferHolesPlayed(ghinNumber: string): Promise<Map<string, number>> {
+  const response = await ghinApiClient.get<any>(
+    `/scores.json?golfer_id=${encodeURIComponent(ghinNumber)}&limit=150&offset=0&source=GHINcom`,
+  );
+  const rows: any[] = Array.isArray(response?.scores) ? response.scores : [];
+  return new Map(
+    rows
+      .map(toGhinScore)
+      .flatMap((s) => (s.holesPlayed ? [[s.id, s.holesPlayed] as const] : [])),
+  );
+}
+
+/**
  * Map a single raw GHIN score row to our internal shape. GHIN returns
  * most numeric fields as numbers but a few statistics fields as strings;
  * we coerce defensively in either case.
@@ -216,6 +233,10 @@ function toGhinScore(raw: any): GhinScore {
         .map(toHoleDetail)
         .filter(Boolean) as GhinHoleDetail[])
     : undefined;
+  const holesPlayed =
+    Number(raw.number_of_played_holes ?? 0) ||
+    countPlayedHoles(holeDetails) ||
+    (numberOfHoles === 9 ? 9 : undefined);
   const roundStatistics =
     raw.statistics && typeof raw.statistics === 'object'
       ? toRoundStatistics(raw.statistics)
@@ -241,6 +262,7 @@ function toGhinScore(raw: any): GhinScore {
     playingConditions: raw.playing_conditions ?? undefined,
     teeColor: raw.tee_name ?? raw.tee_color ?? undefined,
     numberOfHoles,
+    holesPlayed,
     toParDisplay,
     handicapIndexAtTime:
       raw.handicap_index_display != null && raw.handicap_index_display !== ''

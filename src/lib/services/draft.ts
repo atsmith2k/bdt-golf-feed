@@ -94,7 +94,7 @@ function scoringStats() {
       .select({
         golferId: scores.golferId,
         rounds: count(),
-        lowRound: min(sql<number | null>`case when ${scores.numberOfHoles} = 18 then ${scores.score} end`),
+        lowRound: min(sql<number | null>`case when coalesce(${scores.holesPlayed}, ${scores.numberOfHoles}) = 18 then ${scores.score} end`),
       })
       .from(scores)
       .groupBy(scores.golferId)

@@ -30,8 +30,10 @@ export interface GhinScore {
   courseSlope?: string;
   playingConditions?: string;
   teeColor?: string;
-  /** 9 or 18 — distinguishes a 9-hole round in feed copy. */
+  /** 9 or 18: what the score was posted against. */
   numberOfHoles?: number;
+  /** Holes actually played; 10 to 17 for a partial round (see utils/rounds.ts). */
+  holesPlayed?: number;
   /** GHIN-provided "to par" string e.g. "+6", "+14", "E". */
   toParDisplay?: string;
   /** Handicap index as of when this score was posted (string form, e.g. "17.4"). */
@@ -188,11 +190,13 @@ export interface ProfileScoreDTO {
   courseName: string;
   adjustedGrossScore: number;
   score: number;
-  netScore: number;
+  /** Null when GHIN has none, or for a partial round (it is worked out for 18). */
+  netScore: number | null;
   courseRating: string | null;
   courseSlope: string | null;
   teeColor: string | null;
-  numberOfHoles: number | null;
+  /** Holes actually played: 9, 18, or 10 to 17 for a partial round. */
+  holesPlayed: number;
   toParDisplay: string | null;
   handicapIndexAtTime: string | null;
   /** Strokes vs. course rating (signed integer or "E"). */
@@ -250,8 +254,9 @@ export interface ProfileFeedEventDTO {
 export interface ProfileCourseStatDTO {
   courseName: string;
   rounds: number;
-  bestAdjustedGross: number;
-  averageAdjustedGross: number;
+  /** Over full rounds only; null when every round there was partial. */
+  bestAdjustedGross: number | null;
+  averageAdjustedGross: number | null;
 }
 
 export interface ProfileStatsDTO {
@@ -259,6 +264,8 @@ export interface ProfileStatsDTO {
     total: number;
     eighteenHole: number;
     nineHole: number;
+    /** 10 to 17 holes; left out of every average and best below. */
+    partial: number;
   };
   lowest: {
     adjustedGross18: number | null;

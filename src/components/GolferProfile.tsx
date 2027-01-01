@@ -227,7 +227,11 @@ function KeyStatsRow({ profile }: { profile: GolferProfileDTO }) {
     {
       label: 'Rounds Posted',
       value: String(stats.rounds.total),
-      sub: `${stats.rounds.eighteenHole}× 18 · ${stats.rounds.nineHole}× 9`,
+      sub: [
+        `${stats.rounds.eighteenHole}× 18`,
+        `${stats.rounds.nineHole}× 9`,
+        ...(stats.rounds.partial ? [`${stats.rounds.partial} partial`] : []),
+      ].join(' · '),
     },
     {
       label: 'Low Index',
@@ -626,14 +630,16 @@ function RecentRoundsCard({ scores }: { scores: ProfileScoreDTO[] }) {
             </thead>
             <tbody>
               {scores.map((s) => {
-                const holes = s.numberOfHoles ?? (s.adjustedGrossScore < 60 ? 9 : 18);
                 return (
                   <tr key={s.id} className="border-t border-bdt-border/60">
                     <td className="py-2 font-mono text-bdt-muted whitespace-nowrap">
                       {shortDate(s.datePlayed)}
-                      {holes === 9 && (
-                        <span className="ml-1 text-[10px] uppercase tracking-widest text-bdt-gold">
-                          9
+                      {s.holesPlayed !== 18 && (
+                        <span
+                          className="ml-1 text-[10px] uppercase tracking-widest text-bdt-gold"
+                          title={`${s.holesPlayed} holes played`}
+                        >
+                          {s.holesPlayed}
                         </span>
                       )}
                     </td>
@@ -649,7 +655,7 @@ function RecentRoundsCard({ scores }: { scores: ProfileScoreDTO[] }) {
                       {s.adjustedGrossScore}
                     </td>
                     <td className="py-2 text-right font-mono tabular-nums text-bdt-muted hidden sm:table-cell">
-                      {s.netScore && s.netScore < 200 ? s.netScore : '—'}
+                      {s.netScore ?? '—'}
                     </td>
                     <td className="py-2 text-right font-mono text-[11px] text-bdt-muted hidden md:table-cell">
                       {[s.teeColor, s.courseRating, s.courseSlope]
@@ -729,11 +735,11 @@ function CourseBreakdownCard({
                 </div>
                 <div className="text-[11px] font-mono text-bdt-muted uppercase tracking-widest">
                   {c.rounds} round{c.rounds === 1 ? '' : 's'} · avg{' '}
-                  {c.averageAdjustedGross.toFixed(1)}
+                  {c.averageAdjustedGross?.toFixed(1) ?? '—'}
                 </div>
               </div>
               <span className="font-mono tabular-nums text-bdt-cream">
-                {c.bestAdjustedGross}
+                {c.bestAdjustedGross ?? '—'}
               </span>
             </li>
           ))}

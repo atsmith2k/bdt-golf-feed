@@ -3,9 +3,9 @@ import {
   formatHandicap,
   formatIndexMovement,
   parseHandicapIndex,
-  relativeToRating,
   shortDate,
 } from '@/lib/utils/format';
+import { holesPlayed, isPartialRound, toPar as toParFor } from '@/lib/utils/rounds';
 
 export interface DraftFeedEvent {
   type: 'SCORE_POSTED' | 'HANDICAP_CHANGED' | 'LOW_ROUND_ALERT' | 'MILESTONE';
@@ -19,23 +19,25 @@ export interface DraftFeedEvent {
  * Build a SCORE_POSTED feed event from a freshly seen score.
  *
  * Prefers the GHIN-provided `to_par_display_value` when present (e.g. "+6"),
- * falling back to a relative-to-rating computation. Distinguishes 9-hole
- * rounds in the headline.
+ * falling back to a relative-to-rating computation. Says how many holes in the
+ * headline for anything but 18.
  */
 export function buildScorePostedEvent(
   golfer: { fullName: string },
   score: GhinScore,
 ): DraftFeedEvent {
-  const toPar =
-    score.toParDisplay ?? relativeToRating(score.adjustedGrossScore, score.courseRating);
+  const toPar = toParFor(score, score.holeDetails);
   const tail = toPar ? ` (${toPar})` : '';
-  const roundLabel = score.numberOfHoles === 9 ? '9-hole ' : '';
+  const holes = holesPlayed(score);
+  const roundLabel = holes === 18 ? '' : `${holes}-hole `;
   const headline = `${golfer.fullName} shot a ${roundLabel}${score.adjustedGrossScore}${tail} at ${score.courseName}`;
 
   // GHIN uses 999 as a "no net score" sentinel for some round types
   // (away rounds, certain non-handicap formats). Filter it from the
   // details so the broadcast doesn't read "Net 999".
   const isValidNet =
+    // GHIN's net takes 18 holes of strokes off a partial round.
+    !isPartialRound(score) &&
     Number.isFinite(score.netScore) && score.netScore > 0 && score.netScore < 200;
 
   const details = [
@@ -101,17 +103,19 @@ export function buildHandicapChangedEvent(
 
 /**
  * Flag a "low round" if this is the lowest adjusted gross we've ever seen
- * for this golfer (across the local Score history).
+ * for this golfer over the same number of holes (9 or 18). A partial round is
+ * never one.
  */
 export function buildLowRoundEvent(
   golfer: { fullName: string },
   score: GhinScore,
   previousLowest: number | null,
 ): DraftFeedEvent | null {
+  if (isPartialRound(score)) return null;
   if (previousLowest != null && score.adjustedGrossScore >= previousLowest) {
     return null;
   }
-  const headline = `LOW ROUND ALERT: ${golfer.fullName} fires a ${score.adjustedGrossScore} at ${score.courseName}`;
+  const headline = `LOW ROUND ALERT: ${golfer.fullName} fires a ${holesPlayed(score) === 9 ? '9-hole ' : ''}${score.adjustedGrossScore} at ${score.courseName}`;
   const details = previousLowest
     ? `Beats previous best of ${previousLowest}`
     : 'First tracked round on record';

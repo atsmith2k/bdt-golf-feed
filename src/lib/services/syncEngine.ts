@@ -9,11 +9,13 @@ import {
 } from '@/lib/db';
 import {
   searchGolferByGhin,
+  getGolferHolesPlayed,
   getGolferScores,
   getGolferHandicapRevisions,
 } from '@/lib/api/ghin';
 import { formatIndexMovement, parseHandicapIndex } from '@/lib/utils/format';
-import type { GhinScore } from '@/types/golf';
+import { holesPlayed, isPartialRound } from '@/lib/utils/rounds';
+import type { GhinHoleDetail, GhinScore } from '@/types/golf';
 import {
   buildScorePostedEvent,
   buildHandicapChangedEvent,
@@ -147,6 +149,7 @@ export async function addGolferByGhin(ghinNumber: string): Promise<SyncResult> {
             courseSlope: s.courseSlope ?? null,
             teeColor: s.teeColor ?? null,
             numberOfHoles: s.numberOfHoles ?? null,
+            holesPlayed: s.holesPlayed ?? null,
             toParDisplay: s.toParDisplay ?? null,
             handicapIndexAtTime: s.handicapIndexAtTime ?? null,
             holeDetails: s.holeDetails ? JSON.stringify(s.holeDetails) : null,
@@ -319,6 +322,7 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
             courseSlope: s.courseSlope ?? null,
             teeColor: s.teeColor ?? null,
             numberOfHoles: s.numberOfHoles ?? null,
+            holesPlayed: s.holesPlayed ?? null,
             toParDisplay: s.toParDisplay ?? null,
             handicapIndexAtTime: s.handicapIndexAtTime ?? null,
             holeDetails: s.holeDetails ? JSON.stringify(s.holeDetails) : null,
@@ -414,6 +418,23 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
   if (enrichedById.size > 0) {
     console.log(`[sync] ${ghinNumber}: enriched ${enrichedById.size} existing score row(s)`);
     await repairUnknownCourseFeedEvents(golfer.id, golfer.fullName, enrichedById);
+  }
+
+  // --- Holes played, for rounds stored before we kept it ---
+  const unconfirmed = existingScores.filter((s) => s.holesPlayed === null);
+  if (unconfirmed.length > 0) {
+    try {
+      const played = await getGolferHolesPlayed(ghinNumber);
+      for (const s of unconfirmed) {
+        const holes = played.get(s.id);
+        if (holes) await db.update(scoresTbl).set({ holesPlayed: holes }).where(eq(scoresTbl.id, s.id));
+      }
+    } catch (err) {
+      console.error(
+        `[sync] ${ghinNumber}: holes-played backfill FAILED:`,
+        err instanceof Error ? err.message : err,
+      );
+    }
   }
 
   // --- New revisions + revision-history events ---
@@ -660,6 +681,65 @@ export async function postAdminAnnouncement(input: {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * Put right feed stories written when partial rounds were taken for 18 holes:
+ * a low-round alert for one is removed, and its score story is reworded to say
+ * how many holes it was. Also labels older 9-hole alerts as 9-hole. Only
+ * touches stories that are wrong, so it can run on every sync.
+ */
+async function repairRoundLengthFeedEvents(fullName: string, scoreRows: ScoreRow[]): Promise<void> {
+  const rounds = new Map(scoreRows.filter((r) => holesPlayed(r) !== 18).map((r) => [r.id, r]));
+  const golferId = scoreRows[0]?.golferId;
+  if (!golferId || rounds.size === 0) return;
+  const events = await db
+    .select()
+    .from(feedEvents)
+    .where(
+      and(
+        eq(feedEvents.golferId, golferId),
+        inArray(feedEvents.type, ['SCORE_POSTED', 'LOW_ROUND_ALERT']),
+      ),
+    );
+  for (const event of events) {
+    const row = rounds.get(scoreIdOf(event.payload) ?? '');
+    if (!row) continue;
+    const partial = isPartialRound(row);
+    if (event.type === 'LOW_ROUND_ALERT') {
+      if (partial) {
+        await db.delete(feedEvents).where(eq(feedEvents.id, event.id));
+      } else if (!event.headline.includes(' fires a 9-hole ')) {
+        await db
+          .update(feedEvents)
+          .set({ headline: event.headline.replace(' fires a ', ' fires a 9-hole ') })
+          .where(eq(feedEvents.id, event.id));
+      }
+    } else if (partial) {
+      const { headline, details = null } = buildScorePostedEvent({ fullName }, scoreRowToGhinScore(row));
+      if (headline !== event.headline || details !== event.details) {
+        await db.update(feedEvents).set({ headline, details }).where(eq(feedEvents.id, event.id));
+      }
+    }
+  }
+}
+
+/** The same repair for everyone, from the database alone. Run at server start. */
+export async function repairRosterRoundLengthEvents(): Promise<void> {
+  const roster = await db.select({ id: golfers.id, fullName: golfers.fullName }).from(golfers);
+  for (const golfer of roster) {
+    const rows = await db.select().from(scoresTbl).where(eq(scoresTbl.golferId, golfer.id));
+    await repairRoundLengthFeedEvents(golfer.fullName, rows);
+  }
+}
+
+function scoreIdOf(payload: string | null): string | null {
+  try {
+    const { scoreId } = JSON.parse(payload ?? '{}') as { scoreId?: unknown };
+    return typeof scoreId === 'string' ? scoreId : null;
+  } catch {
+    return null;
+  }
+}
+
 async function emitMissingScoreFeedEvents(
   golferId: string,
   fullName: string,
@@ -676,6 +756,8 @@ async function emitMissingScoreFeedEvents(
       getPublishedHandicapKeys(golferId),
     ]);
 
+  await repairRoundLengthFeedEvents(fullName, scoreRows);
+
   const drafts: TimedDraft[] = [];
   let runningLowest9: number | null = null;
   let runningLowest18: number | null = null;
@@ -684,7 +766,7 @@ async function emitMissingScoreFeedEvents(
   for (const row of scoreRows) {
     const ghinScore = scoreRowToGhinScore(row);
     const createdAt = parseDateOrNow(row.datePlayed);
-    const holes = ghinScore.numberOfHoles ?? (row.adjustedGrossScore < 60 ? 9 : 18);
+    const holes = holesPlayed(ghinScore);
     const peer = holes === 9 ? runningLowest9 : runningLowest18;
 
     if (!publishedScorePosted.has(row.id)) {
@@ -725,7 +807,7 @@ async function emitMissingScoreFeedEvents(
       if (runningLowest9 == null || row.adjustedGrossScore < runningLowest9) {
         runningLowest9 = row.adjustedGrossScore;
       }
-    } else {
+    } else if (holes === 18) {
       if (runningLowest18 == null || row.adjustedGrossScore < runningLowest18) {
         runningLowest18 = row.adjustedGrossScore;
       }
@@ -956,6 +1038,8 @@ function scoreRowToGhinScore(row: ScoreRow): GhinScore {
     courseSlope: row.courseSlope ?? undefined,
     teeColor: row.teeColor ?? undefined,
     numberOfHoles: row.numberOfHoles ?? undefined,
+    holesPlayed: row.holesPlayed ?? undefined,
+    holeDetails: row.holeDetails ? (JSON.parse(row.holeDetails) as GhinHoleDetail[]) : undefined,
     toParDisplay: row.toParDisplay ?? undefined,
     handicapIndexAtTime: row.handicapIndexAtTime ?? undefined,
   };

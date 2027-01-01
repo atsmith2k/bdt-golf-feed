@@ -79,8 +79,14 @@ export const scores = pgTable(
     courseRating: text('courseRating'),
     courseSlope: text('courseSlope'),
     teeColor: text('teeColor'),
-    /** 9 or 18 — distinguishes a 9-hole round in the feed copy. */
+    /** 9 or 18: what GHIN posted the score against, NOT always what was played. */
     numberOfHoles: integer('numberOfHoles'),
+    /**
+     * Holes actually played. 10 to 17 for a partial round, which GHIN reports
+     * as 18 above. Read rounds through src/lib/utils/rounds.ts. Null until a
+     * sync has confirmed it.
+     */
+    holesPlayed: integer('holesPlayed'),
     /** GHIN-provided "to par" display value (e.g. "+6", "E"). */
     toParDisplay: text('toParDisplay'),
     /**

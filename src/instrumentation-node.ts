@@ -8,7 +8,8 @@
 //   3. Acquire the initial GHIN bearer token so live data works immediately.
 //   4. Reconcile any cached handicap values that drifted from the canonical
 //      string (fixes plus-handicap rows inserted before the parser was sign-aware).
-//   5. Start the scheduled roster syncs and the weekly Ryder Cup recap.
+//   5. Correct feed stories that took a partial round for 18 holes.
+//   6. Start the scheduled roster syncs and the weekly Ryder Cup recap.
 //
 // Failures are logged but non-fatal — a misconfig surfaces in the server log,
 // /healthz and the Admin CMS rather than crashing the process.
@@ -46,6 +47,13 @@ export async function startServer() {
     await reconcileHandicapIndexValues();
   } catch (err) {
     logFailure('handicap reconcile', err);
+  }
+
+  try {
+    const { repairRosterRoundLengthEvents } = await import('@/lib/services/syncEngine');
+    await repairRosterRoundLengthEvents();
+  } catch (err) {
+    logFailure('round-length feed repair', err);
   }
 
   scheduleDailySync();

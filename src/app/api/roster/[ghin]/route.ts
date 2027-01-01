@@ -22,6 +22,7 @@ import type {
   FeedEventType,
 } from '@/types/golf';
 import { parseHandicapIndex, relativeToRating } from '@/lib/utils/format';
+import { holesPlayed, isPartialRound, toPar } from '@/lib/utils/rounds';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -105,14 +106,17 @@ export async function GET(_req: Request, { params }: Ctx) {
       courseName: s.courseName,
       adjustedGrossScore: s.adjustedGrossScore,
       score: s.score,
-      netScore: s.netScore,
+      netScore: isPartialRound(s) || s.netScore <= 0 || s.netScore >= 200 ? null : s.netScore,
       courseRating: s.courseRating ?? null,
       courseSlope: s.courseSlope ?? null,
       teeColor: s.teeColor ?? null,
-      numberOfHoles: s.numberOfHoles ?? null,
-      toParDisplay: s.toParDisplay ?? null,
+      holesPlayed: holesPlayed(s),
+      toParDisplay: isPartialRound(s)
+        ? toPar(s, parseJsonOrNull<GhinHoleDetail[]>(s.holeDetails))
+        : s.toParDisplay,
       handicapIndexAtTime: s.handicapIndexAtTime ?? null,
-      vsRating: relativeToRating(s.adjustedGrossScore, s.courseRating),
+      // The rating is for the full course.
+      vsRating: isPartialRound(s) ? null : relativeToRating(s.adjustedGrossScore, s.courseRating),
     }));
 
     const revisions: ProfileRevisionDTO[] = revisionRows.slice(0, 40).map((r) => ({
@@ -236,18 +240,11 @@ interface RawScoreRow {
   courseSlope: string | null;
   teeColor: string | null;
   numberOfHoles: number | null;
+  holesPlayed: number | null;
   toParDisplay: string | null;
   handicapIndexAtTime: string | null;
   holeDetails: string | null;
   roundStatistics: string | null;
-}
-
-function holesFor(s: RawScoreRow): 9 | 18 {
-  if (s.numberOfHoles === 9) return 9;
-  if (s.numberOfHoles === 18) return 18;
-  // Defensive fallback for legacy rows that never had numberOfHoles set —
-  // a sub-60 adjusted gross is almost always a 9-hole round.
-  return s.adjustedGrossScore < 60 ? 9 : 18;
 }
 
 function average(values: number[]): number | null {
@@ -261,7 +258,7 @@ function average(values: number[]): number | null {
  * Returns null if any required input is missing or invalid.
  */
 function scoreDifferential(s: RawScoreRow): number | null {
-  if (holesFor(s) !== 18) return null;
+  if (holesPlayed(s) !== 18) return null;
   const rating = s.courseRating ? parseFloat(s.courseRating) : NaN;
   const slope = s.courseSlope ? parseFloat(s.courseSlope) : NaN;
   if (!Number.isFinite(rating) || !Number.isFinite(slope) || slope === 0) return null;
@@ -269,8 +266,8 @@ function scoreDifferential(s: RawScoreRow): number | null {
 }
 
 function computeStats(rows: RawScoreRow[]): ProfileStatsDTO {
-  const eighteen = rows.filter((r) => holesFor(r) === 18);
-  const nine = rows.filter((r) => holesFor(r) === 9);
+  const eighteen = rows.filter((r) => holesPlayed(r) === 18);
+  const nine = rows.filter((r) => holesPlayed(r) === 9);
 
   // GHIN emits `999` (and occasionally absurdly large numbers) as a
   // sentinel for "no net score recorded" on away rounds and certain
@@ -341,6 +338,7 @@ function computeStats(rows: RawScoreRow[]): ProfileStatsDTO {
       total: rows.length,
       eighteenHole: eighteen.length,
       nineHole: nine.length,
+      partial: rows.filter(isPartialRound).length,
     },
     lowest: {
       adjustedGross18: lowestAGS18,
@@ -436,10 +434,10 @@ function buildCourseBreakdown(rows: RawScoreRow[]): ProfileCourseStatDTO[] {
   }
   return Array.from(byCourse.entries())
     .map(([courseName, list]) => {
-      const eighteens = list.filter((r) => holesFor(r) === 18);
-      const sample = eighteens.length > 0 ? eighteens : list;
-      const best = Math.min(...sample.map((r) => r.adjustedGrossScore));
-      const avg = average(sample.map((r) => r.adjustedGrossScore)) ?? best;
+      const eighteens = list.filter((r) => holesPlayed(r) === 18);
+      const sample = eighteens.length > 0 ? eighteens : list.filter((r) => holesPlayed(r) === 9);
+      const best = sample.length ? Math.min(...sample.map((r) => r.adjustedGrossScore)) : null;
+      const avg = average(sample.map((r) => r.adjustedGrossScore));
       return {
         courseName,
         rounds: list.length,
@@ -447,7 +445,7 @@ function buildCourseBreakdown(rows: RawScoreRow[]): ProfileCourseStatDTO[] {
         averageAdjustedGross: avg,
       };
     })
-    .sort((a, b) => b.rounds - a.rounds || a.bestAdjustedGross - b.bestAdjustedGross)
+    .sort((a, b) => b.rounds - a.rounds || (a.bestAdjustedGross ?? 999) - (b.bestAdjustedGross ?? 999))
     .slice(0, 8);
 }
 
@@ -533,9 +531,9 @@ function aggregateStatistics(
     } else if (stats) {
       // No hole_details on this round but the round-level statistics are
       // present (decimals 0–1 representing that round's distribution).
-      // Treat the round as 18 weighted units so it contributes
+      // Weight the round by its holes so it contributes
       // proportionally to the across-rounds distribution.
-      const holesInRound = row.numberOfHoles === 9 ? 9 : 18;
+      const holesInRound = holesPlayed(row);
       birdiesOrBetter += stats.birdiesOrBetterPercent * holesInRound;
       pars += stats.parsPercent * holesInRound;
       bogeys += stats.bogeysPercent * holesInRound;

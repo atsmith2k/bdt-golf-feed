@@ -14,6 +14,7 @@
     "db:push": "drizzle-kit push",
     "test:roster": "node --import tsx --test scripts/ghin-roster.test.ts scripts/roster.test.ts",
     "test:draft": "node --import tsx --test scripts/draft.test.ts",
+    "test:rounds": "node --import tsx --test scripts/rounds.test.ts",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs"
   },

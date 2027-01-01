@@ -30,7 +30,7 @@ Open <http://localhost:3000>. The server applies the database migrations itself 
 | --- | --- |
 | `npm run dev` / `build` / `start` | Develop, build the standalone server into `.next/standalone`, run it |
 | `npm run typecheck` / `lint` | `tsc --noEmit` / ESLint |
-| `npm run test:roster` / `test:draft` | Service tests on an in-memory Postgres |
+| `npm run test:roster` / `test:draft` / `test:rounds` | Service tests on an in-memory Postgres |
 | `npm run db:generate` | Write a new `drizzle/*.sql` migration from `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations now (the server also does this on start) |
 | `npm run db:restore -- <dump.json>` | Load a backup into an empty database (see DEPLOYMENT.md) |
