@@ -269,6 +269,8 @@ export const cupSeasons = pgTable('CupSeason', {
   finalStartedAt: timestamp('finalStartedAt', { withTimezone: true, mode: 'date' }),
   /** Only when both the season and the final day ended level. */
   playoffWinnerTeamId: text('playoffWinnerTeamId'),
+  /** What each player pays in, in cents. Admins only see it. */
+  duesCents: integer('duesCents'),
   createdAt: timestamp('createdAt', { withTimezone: true, mode: 'date' })
     .notNull()
     .defaultNow(),
@@ -501,6 +503,70 @@ export const cupDraftPicks = pgTable(
   (t) => ({
     pk: primaryKey({ name: 'CupDraftPick_pk', columns: [t.draftId, t.pickNo] }),
     oncePerGolfer: uniqueIndex('CupDraftPick_draftId_golferId_key').on(t.draftId, t.golferId),
+  }),
+);
+
+/** A date the final day might be played on. */
+export const cupPollDates = pgTable(
+  'CupPollDate',
+  {
+    id: text('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    seasonId: text('seasonId')
+      .notNull()
+      .references(() => cupSeasons.id, { onDelete: 'cascade' }),
+    /** YYYY-MM-DD */
+    date: text('date').notNull(),
+  },
+  (t) => ({
+    uniqueDate: uniqueIndex('CupPollDate_seasonId_date_key').on(t.seasonId, t.date),
+  }),
+);
+
+export const cupPollAnswers = pgTable(
+  'CupPollAnswer',
+  {
+    pollDateId: text('pollDateId')
+      .notNull()
+      .references(() => cupPollDates.id, { onDelete: 'cascade' }),
+    golferId: text('golferId')
+      .notNull()
+      .references(() => golfers.id, { onDelete: 'cascade' }),
+    /** YES | MAYBE | NO */
+    answer: text('answer').notNull(),
+  },
+  (t) => ({
+    pk: primaryKey({ name: 'CupPollAnswer_pk', columns: [t.pollDateId, t.golferId] }),
+  }),
+);
+
+/** Money in or out of the season's pot. A record, not a payment. */
+export const cupDuesEntries = pgTable(
+  'CupDuesEntry',
+  {
+    id: text('id')
+      .primaryKey()
+      .default(sql`gen_random_uuid()::text`),
+    seasonId: text('seasonId')
+      .notNull()
+      .references(() => cupSeasons.id, { onDelete: 'cascade' }),
+    golferId: text('golferId').references(() => golfers.id, { onDelete: 'set null' }),
+    golferName: text('golferName').notNull(),
+    /** IN | OUT */
+    direction: text('direction').notNull(),
+    amountCents: integer('amountCents').notNull(),
+    /** CASH | VENMO | OTHER; null while it is still owed. */
+    method: text('method'),
+    /** False for money still owed back. */
+    settled: boolean('settled').notNull().default(true),
+    note: text('note'),
+    createdAt: timestamp('createdAt', { withTimezone: true, mode: 'date' })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => ({
+    bySeason: index('CupDuesEntry_seasonId_idx').on(t.seasonId),
   }),
 );
 

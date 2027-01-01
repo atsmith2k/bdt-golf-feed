@@ -17,6 +17,7 @@
     "test:rounds": "node --import tsx --test scripts/rounds.test.ts",
     "test:matches": "node --import tsx --test scripts/matches.test.ts",
     "test:final": "node --import tsx --test scripts/final.test.ts",
+    "test:organise": "node --import tsx --test scripts/organise.test.ts",
     "typecheck": "tsc --noEmit",
     "icons": "node scripts/generate-icons.mjs"
   },

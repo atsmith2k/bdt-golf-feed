@@ -34,6 +34,9 @@ export const BACKUP_TABLES = [
   ['CupMatch', 'id'],
   ['CupMatchPlayer', 'matchId,golferId'],
   ['CupRecap', 'id'],
+  ['CupPollDate', 'id'],
+  ['CupPollAnswer', 'pollDateId,golferId'],
+  ['CupDuesEntry', 'id'],
   ['PushSubscription', 'id'],
 ] as const;
 
@@ -47,6 +50,9 @@ export const TABLES_ADDED_LATER: ReadonlySet<string> = new Set([
   'CupMatch',
   'CupMatchPlayer',
   'CupRecap',
+  'CupPollDate',
+  'CupPollAnswer',
+  'CupDuesEntry',
   'PushSubscription',
 ]);
 

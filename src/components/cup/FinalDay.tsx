@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import useSWR from 'swr';
 import clsx from 'clsx';
 import { canEditMatch } from '@/lib/cupAccess';
 import { describeStrokes } from '@/lib/cupStrokes';
@@ -11,10 +12,11 @@ import {
   isCaptainsMatch,
   type CupMatchDTO,
   type CupStateDTO,
+  type PollDateDTO,
 } from '@/types/cup';
 import { CupScoreboard } from './CupScoreboard';
 import { MatchForm, type MatchPreset } from './MatchForm';
-import { sendJson, useCup } from './useCup';
+import { getJson, sendJson, useCup } from './useCup';
 
 const BUTTON =
   'border border-bdt-border text-bdt-cream px-3 py-2 text-sm rounded-sm hover:bg-bdt-border/40 transition-colors disabled:opacity-50';
@@ -125,6 +127,8 @@ function OneSessionPicker({ state, onChanged }: { state: CupStateDTO; onChanged:
 /** The final day's tee sheet and score: planned by the captains, filled in as groups finish. */
 export function FinalDay() {
   const { state, viewer, error, reload } = useCup(15_000);
+  // Who said they cannot make it, to check the plan against.
+  const poll = useSWR<{ dates: PollDateDTO[] }>(viewer?.canReport ? '/api/cup/dates' : null, getJson);
   const [form, setForm] = useState<{ match?: CupMatchDTO; preset?: MatchPreset } | null>(null);
 
   if (!state || !viewer) {
@@ -136,7 +140,11 @@ export function FinalDay() {
   }
   const sessions = plannedSessions(state);
   const plans = viewer.canReport && season.status === 'ACTIVE';
-  const warnings = plans ? planWarnings(state, new Set()) : [];
+  const finalDate = poll.data?.dates.find((d) => d.date === season.finalDate);
+  const away = new Set(
+    Object.entries(finalDate?.answers ?? {}).flatMap(([id, answer]) => (answer === 'NO' ? [id] : [])),
+  );
+  const warnings = plans ? planWarnings(state, away) : [];
 
   function open(next: { match?: CupMatchDTO; preset?: MatchPreset }) {
     setForm(next);

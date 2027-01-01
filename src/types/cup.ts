@@ -131,6 +131,35 @@ export interface CupStateDTO {
   matches: CupMatchDTO[];
 }
 
+export type PollAnswer = 'YES' | 'MAYBE' | 'NO';
+
+export interface PollDateDTO {
+  id: string;
+  date: string;
+  /** By golfer id; missing when they have not answered. */
+  answers: Record<string, PollAnswer>;
+}
+
+/** Admins only. Amounts are in cents. */
+export interface DuesDTO {
+  duesCents: number | null;
+  /** Paid in, less what has been paid out. */
+  potCents: number;
+  /** Still to be paid back; part of the pot until then. */
+  owedCents: number;
+  players: { golferId: string; fullName: string; teamId: string; paidCents: number }[];
+  entries: {
+    id: string;
+    golferName: string;
+    direction: 'IN' | 'OUT';
+    amountCents: number;
+    method: 'CASH' | 'VENMO' | 'OTHER' | null;
+    settled: boolean;
+    note: string | null;
+    createdAt: string;
+  }[];
+}
+
 /** A row of the access table in the control room. */
 export interface CupAdminGolferDTO {
   id: string;

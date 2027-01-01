@@ -8,6 +8,7 @@ import {
   type CupStateDTO,
 } from '@/types/cup';
 import { DraftBoard } from './DraftBoard';
+import { DuesPanel } from './DuesPanel';
 import { FinalDayAdmin } from './FinalDayAdmin';
 import { LiveDraftPanel } from './LiveDraftPanel';
 
@@ -623,6 +624,16 @@ export function CupAdminPanel() {
           </table>
         </div>
       </section>
+
+      {cup.data.season && (
+        <section className="bdt-card p-5 flex flex-col gap-4">
+          <h2 className="font-display tracking-[0.25em] text-xl text-bdt-cream">
+            <span className="bdt-rule" />
+            DUES · POT
+          </h2>
+          <DuesPanel key={cup.data.season.id} />
+        </section>
+      )}
 
       <RecapPanel onSent={setMessage} />
     </div>

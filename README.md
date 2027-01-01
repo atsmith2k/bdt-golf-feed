@@ -30,7 +30,7 @@ Open <http://localhost:3000>. The server applies the database migrations itself 
 | --- | --- |
 | `npm run dev` / `build` / `start` | Develop, build the standalone server into `.next/standalone`, run it |
 | `npm run typecheck` / `lint` | `tsc --noEmit` / ESLint |
-| `npm run test:roster` / `test:draft` / `test:rounds` / `test:matches` | Service tests on an in-memory Postgres |
+| `npm run test:roster` / `test:draft` / `test:rounds` / `test:matches` / `test:final` / `test:organise` | Service tests on an in-memory Postgres |
 | `npm run db:generate` | Write a new `drizzle/*.sql` migration from `src/lib/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations now (the server also does this on start) |
 | `npm run db:restore -- <dump.json>` | Load a backup into an empty database (see DEPLOYMENT.md) |
@@ -119,7 +119,11 @@ One season at a time, two teams, matches worth points (`src/lib/services/cup.ts`
 - **Games**: the list in the form is `CUP_FORMATS` in `src/types/cup.ts`; any other name can be typed.
 - **Feed**: each result is a `CUP_RESULT` story in the live feed and ticker, reworded if the result is corrected and removed if it is cleared. Every story carries the running score at that point, in the order results were reported, so correcting an early result rewords the later ones too.
 - **Closed seasons**: matches of a season marked complete cannot be changed until an admin reopens it.
-- **Winning total**: with "points to win" set, the scoreboard shows what each team still needs and how many points are on the schedule, and the result that gets a team there is flagged as clinching the cup.
+- **Winning the cup** (`src/lib/cupScore.ts`): the regular season gives its leader a head start on the final day, 1 point for every full 3 of the lead. The final day's points, head start included, decide the cup; level at the end, it goes to the regular-season leader, and if that was level too an admin records who won the playoff. The cup is called as soon as the planned points cannot change it.
+- **Final day** (`/ryder-cup/final-day`): captains, committee members and admins plan it in sessions and tee times, with any game, side size and points; the page points out players double-booked, left out, marked as playing 18 only or away that day. Results open once an admin starts the final day (**Final day** in the control room), which closes the regular season for everyone. Admins can reopen it. Regular-season matches must also be played by the cutoff date, if one is set.
+- **Standings** (`/ryder-cup/standings`, `src/lib/cupStandings.ts`): every player by net points, and who still has to play a match or a Key Match.
+- **Dates** (`/ryder-cup/dates`): a poll of possible final days, for signed-in players. Captains, committee members and admins add dates and can answer for anyone.
+- **Dues and the pot** (**Dues · Pot** in the control room, admins only): a record of who has paid, what is in the pot and who is owed. It moves no money.
 - **Captain role**: choosing Captain in the control room's role menu makes a golfer a captain of the team they are on (`CupTeam.captainId` / `coCaptainId`; it is not stored on the golfer). Choosing Player or Committee ends it.
 - **Live draft**: run from **Draft** in the control room. Each team gets a private join link (and QR code) for one phone, `/draft/captain#…`; the public `/draft` page is the presentation screen. Captains are on their teams already and are not picks.
   - **Open a rehearsal** to try it: same golfers, links and screens, but nothing is written to the teams. One person can test it alone by joining with a phone and ticking "Pick at random for a team with no phone connected".
