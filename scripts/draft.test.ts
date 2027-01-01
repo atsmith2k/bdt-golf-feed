@@ -120,7 +120,7 @@ test('a real draft from two phones, start to finish', async () => {
 
   await runDraftAction({ action: 'pause', draftId });
   await assert.rejects(pick(blue, 4, ids[8]), /paused/);
-  assert.ok((await state()).pausedRemainingMs! > 50_000);
+  assert.ok((await state()).stoppedRemainingMs! > 50_000);
   await runDraftAction({ action: 'resume', draftId });
 
   await runDraftAction({ action: 'undo', draftId, pickNo: 3 });
@@ -211,4 +211,59 @@ test('the captain role sets and ends a captaincy', async () => {
   await runDraftAction({ action: 'start', draftId });
   await assert.rejects(setGolferAccess(ids[5], { role: 'PLAYER' }), /live draft is running/);
   assert.deepEqual(await captains(), [[5, 1], [2, 3]]);
+});
+
+test('running the clock by hand', async () => {
+  const { id: draftId } = await open('REAL', 'SNAKE', 120);
+  const clock = (change: 'stop' | 'start') => runDraftAction({ action: 'runClock', draftId, running: change === 'start' });
+  const time = (change: 'add' | 'set', seconds: number, pickNo = 1) =>
+    runDraftAction({ action: 'setClock', draftId, pickNo, change, seconds });
+  /** Seconds left, and whether it is running. */
+  const reads = async () => {
+    const { draft, serverNow } = await getDraft();
+    const running = draft!.turnEndsAt !== null;
+    return [Math.round((running ? draft!.turnEndsAt! - serverNow : draft!.stoppedRemainingMs!) / 1000), running];
+  };
+  await assert.rejects(clock('stop'), /not running/);
+  await runDraftAction({ action: 'start', draftId });
+  await time('set', 45);
+  assert.deepEqual(await reads(), [45, true]);
+  await time('add', 30);
+  await time('add', -10);
+  assert.deepEqual(await reads(), [65, true]);
+  await time('set', 300); // more than the usual time is fine
+  await clock('stop');
+  await clock('stop');
+  assert.deepEqual(await reads(), [300, false]);
+  await time('add', -30);
+  await time('add', -3600);
+  assert.deepEqual(await reads(), [0, false]);
+  await time('add', 30); // from nothing, not from below it
+  assert.deepEqual(await reads(), [30, false]);
+
+  // Picks go on with the clock stopped; the next turn is full, and still stopped.
+  await runDraftAction({ action: 'pick', draftId, pickNo: 1, golferId: ids[5] });
+  assert.deepEqual(await reads(), [120, false]);
+  await assert.rejects(time('add', 30, 1), /moved on/);
+  await time('set', 90, 2);
+  await clock('start');
+  assert.deepEqual(await reads(), [90, true]);
+  await runDraftAction({ action: 'pick', draftId, pickNo: 2, golferId: ids[6] });
+  assert.deepEqual(await reads(), [120, true]);
+
+  // Pausing the draft stops its clock too, which can be changed meanwhile.
+  await runDraftAction({ action: 'pause', draftId });
+  await assert.rejects(clock('start'), /Resume the draft/);
+  await time('set', 20, 3);
+  assert.deepEqual(await reads(), [20, false]);
+  await runDraftAction({ action: 'resume', draftId });
+  assert.deepEqual(await reads(), [20, true]);
+
+  // Turning a clock off and on again gives the turn its full time.
+  const settings = { action: 'settings' as const, draftId, firstTeamId: teams[1], order: 'SNAKE' as const };
+  await runDraftAction({ ...settings, secondsPerPick: null });
+  await assert.rejects(time('set', 20, 3), /no clock/);
+  await pg.exec(`update "CupDraft" set "turnStartedAt" = now() - interval '1 hour'`);
+  await runDraftAction({ ...settings, secondsPerPick: 60 });
+  assert.deepEqual(await reads(), [60, true]);
 });

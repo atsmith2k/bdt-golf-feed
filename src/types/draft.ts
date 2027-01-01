@@ -43,10 +43,10 @@ export interface DraftDTO {
   order: DraftOrder;
   firstTeamId: string;
   secondsPerPick: number | null;
-  /** Epoch ms the current pick is due (while LIVE, with a clock). */
+  /** Epoch ms the current pick is due, while the clock is running. */
   turnEndsAt: number | null;
-  /** What was left on the clock (while PAUSED, with a clock). */
-  pausedRemainingMs: number | null;
+  /** What is left on a stopped clock: the draft is paused, or only its clock is. */
+  stoppedRemainingMs: number | null;
   teams: DraftTeamDTO[];
   /** In pick order. */
   picks: DraftPickDTO[];

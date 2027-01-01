@@ -5,7 +5,7 @@ import clsx from 'clsx';
 import { BdtLogo } from '@/components/BdtLogo';
 import type { CaptainAction } from '@/lib/services/draft';
 import type { CaptainDraftResponse } from '@/types/draft';
-import { golferFacts, inkStyle, PickClock, rosterOf, teamOnClock } from './parts';
+import { clockStopped, golferFacts, inkStyle, PickClock, rosterOf, teamOnClock } from './parts';
 import { requestJson, useDraft, useWakeLock } from './useDraft';
 
 const DEVICE_KEY = 'bdt-draft-device';
@@ -219,12 +219,10 @@ function Seat({ token }: { token: string }) {
             <h1 className="font-display tracking-[0.04em] text-3xl leading-none">{heading}</h1>
             <p className="text-sm mt-1">{detail}</p>
           </div>
-          <PickClock
-            key={nextPick}
-            draft={draft}
-            offset={offset}
-            className={clsx('shrink-0 text-right', draft.turnEndsAt === null ? 'text-3xl' : 'text-4xl')}
-          />
+          <div className="shrink-0 text-right">
+            <PickClock key={nextPick} draft={draft} offset={offset} className="text-4xl" />
+            {clockStopped(draft) && <p className="text-xs">Clock stopped</p>}
+          </div>
         </div>
         <div role="tablist" className="grid grid-cols-3 bg-bdt-panel border-b border-bdt-border">
           {tabs.map((t) => (

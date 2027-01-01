@@ -5,6 +5,7 @@ import clsx from 'clsx';
 import { BdtLogo } from '@/components/BdtLogo';
 import type { DraftDTO, DraftPickDTO, DraftResponse, DraftTeamDTO } from '@/types/draft';
 import {
+  clockStopped,
   ConnectionDot,
   golferFacts,
   inkOn,
@@ -272,9 +273,16 @@ function ClockBar({ draft, offset }: { draft: DraftDTO; offset: number }) {
           </div>
         )}
         {draft.secondsPerPick !== null && !lobby && (
-          <span style={{ fontSize: 'clamp(2.25rem, 10vh, 8rem)' }}>
-            <PickClock key={draft.upcoming[0].pickNo} draft={draft} offset={offset} />
-          </span>
+          <div className="text-right">
+            <span style={{ fontSize: 'clamp(2.25rem, 10vh, 8rem)' }}>
+              <PickClock key={draft.upcoming[0].pickNo} draft={draft} offset={offset} />
+            </span>
+            {clockStopped(draft) && (
+              <p className="font-mono font-bold" style={{ fontSize: 'clamp(.75rem, 1.7vh, 1.2rem)' }}>
+                Clock stopped
+              </p>
+            )}
+          </div>
         )}
       </div>
     </div>

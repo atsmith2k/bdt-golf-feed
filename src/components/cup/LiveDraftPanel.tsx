@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import qrcode from 'qrcode-generator';
-import { ConnectionDot, PickClock, teamOnClock } from '@/components/draft/parts';
+import { clockStopped, ConnectionDot, PickClock, teamOnClock } from '@/components/draft/parts';
 import { requestJson, useDraft } from '@/components/draft/useDraft';
 import type { DraftOrder } from '@/lib/draftOrder';
 import type { DraftAction } from '@/lib/services/draft';
@@ -175,6 +175,111 @@ function TeamLink({
   );
 }
 
+/** "1:30" or "90" -> 90, or null when it is not a time. */
+function parseClock(text: string): number | null {
+  const match = /^(?:(\d{1,2}):([0-5]\d)|(\d{1,4}))$/.exec(text.trim());
+  if (!match) return null;
+  const seconds = match[3] !== undefined ? Number(match[3]) : Number(match[1]) * 60 + Number(match[2]);
+  return seconds <= 3600 ? seconds : null;
+}
+
+const clockText = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+
+/** Run the pick clock by hand. Picks are never blocked by it. */
+function ClockControls({
+  draft,
+  pickNo,
+  offset,
+  busy,
+  act,
+}: {
+  draft: DraftDTO;
+  pickNo: number;
+  offset: number;
+  busy: boolean;
+  act: (action: DraftAction) => void;
+}) {
+  const [text, setText] = useState('');
+  const draftId = draft.id;
+  const full = draft.secondsPerPick;
+  if (full === null) {
+    return (
+      <p className="text-sm text-bdt-muted">This draft has no clock. Choose a time per pick below to use one.</p>
+    );
+  }
+  const stopped = clockStopped(draft);
+  const paused = draft.status === 'PAUSED';
+  const typed = parseClock(text);
+  return (
+    <section aria-label="Pick clock" className="rounded-sm border border-bdt-border p-4 flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-4">
+        <span className="min-w-28 text-5xl text-white">
+          <PickClock key={pickNo} draft={draft} offset={offset} />
+        </span>
+        {paused ? (
+          <span className="text-bdt-cream">Stopped while the draft is paused</span>
+        ) : (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => act({ action: 'runClock', draftId, running: stopped })}
+            className={stopped ? PRIMARY : SECONDARY}
+          >
+            {stopped ? 'Start clock' : 'Stop clock'}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => act({ action: 'setClock', draftId, pickNo, change: 'set', seconds: full })}
+          className={SECONDARY}
+        >
+          Rewind to {clockText(full)}
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {[-30, -10, 10, 30, 60].map((seconds) => (
+          <button
+            key={seconds}
+            type="button"
+            disabled={busy}
+            aria-label={`${seconds < 0 ? 'Take off' : 'Add'} ${Math.abs(seconds)} seconds`}
+            onClick={() => act({ action: 'setClock', draftId, pickNo, change: 'add', seconds })}
+            className={QUIET}
+          >
+            {seconds < 0 ? '−' : '+'}
+            {clockText(Math.abs(seconds))}
+          </button>
+        ))}
+        <form
+          className="flex items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (typed === null) return;
+            act({ action: 'setClock', draftId, pickNo, change: 'set', seconds: typed });
+            setText('');
+          }}
+        >
+          <input
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="1:30"
+            aria-label="Set the clock to (minutes:seconds)"
+            className={`${SELECT} w-20`}
+          />
+          <button type="submit" disabled={busy || typed === null} className={QUIET}>
+            Set clock
+          </button>
+        </form>
+      </div>
+      <p className="text-sm text-bdt-muted">
+        Captains can still pick while the clock is stopped, and it stays stopped for the next pick until
+        you start it. To stop picks as well, pause the draft.
+      </p>
+    </section>
+  );
+}
+
 function OpenForm({
   teams,
   busy,
@@ -298,8 +403,7 @@ function Controls({
           <p className="text-sm text-bdt-cream">
             {draft.status === 'COMPLETE' || !onClock
               ? `${draft.picks.length} picks made`
-              : `Pick ${nextPick}: ${onClock.name}`}{' '}
-            <PickClock key={nextPick} draft={draft} offset={offset} className="ml-2 text-lg" />
+              : `Pick ${nextPick}: ${onClock.name}`}
           </p>
         </div>
         <a href="/draft" target="_blank" rel="noreferrer" className={SECONDARY}>
@@ -315,12 +419,12 @@ function Controls({
         )}
         {live && (
           <button type="button" disabled={busy} onClick={() => act({ action: 'pause', draftId })} className={SECONDARY}>
-            Pause
+            Pause draft
           </button>
         )}
         {draft.status === 'PAUSED' && (
           <button type="button" disabled={busy} onClick={() => act({ action: 'resume', draftId })} className={PRIMARY}>
-            Resume
+            Resume draft
           </button>
         )}
         {lastPick && (
@@ -344,6 +448,10 @@ function Controls({
           </button>
         )}
       </div>
+
+      {(live || draft.status === 'PAUSED') && nextPick !== undefined && (
+        <ClockControls draft={draft} pickNo={nextPick} offset={offset} busy={busy} act={act} />
+      )}
 
       {live && onClock && nextPick !== undefined && (
         <div className="flex flex-col gap-3">

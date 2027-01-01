@@ -450,7 +450,10 @@ export const cupDrafts = pgTable(
     /** The pick clock; null for none. Running out only shows on screen. */
     secondsPerPick: integer('secondsPerPick'),
     turnStartedAt: timestamp('turnStartedAt', { withTimezone: true, mode: 'date' }),
-    /** How much of the turn had gone when the draft was paused. */
+    /**
+     * How much of the turn had gone when its clock stopped; null while it runs.
+     * Negative when an admin gave the turn more than the usual time.
+     */
     pausedElapsedMs: integer('pausedElapsedMs'),
     /** Goes up with every change, so a screen can ignore a late, older answer. */
     version: integer('version').notNull().default(1),

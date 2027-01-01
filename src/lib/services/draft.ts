@@ -199,11 +199,15 @@ async function buildDraft(): Promise<DraftDTO | null> {
         firstTeamId: draft.firstTeamId,
         secondsPerPick: draft.secondsPerPick,
         turnEndsAt:
-          draft.status === 'LIVE' && limit !== null && draft.turnStartedAt
+          draft.status === 'LIVE' && limit !== null && draft.turnStartedAt && draft.pausedElapsedMs === null
             ? draft.turnStartedAt.getTime() + limit
             : null,
-        pausedRemainingMs:
-          draft.status === 'PAUSED' && limit !== null ? limit - (draft.pausedElapsedMs ?? 0) : null,
+        stoppedRemainingMs:
+          (draft.status === 'PAUSED' || draft.status === 'LIVE') &&
+          limit !== null &&
+          draft.pausedElapsedMs !== null
+            ? limit - draft.pausedElapsedMs
+            : null,
         teams: board.teams.map((team) => {
           const token = seats.find((s) => s.teamId === team.id)?.token ?? '';
           return {
@@ -291,7 +295,21 @@ async function changeDraft(
   forgetState();
 }
 
-const freshTurn = (): Patch => ({ turnStartedAt: new Date(), pausedElapsedMs: null });
+/** Full time for the next pick. A clock the admin stopped stays stopped until they start it. */
+const freshTurn = (draft: CupDraft): Patch => ({
+  turnStartedAt: new Date(),
+  pausedElapsedMs: draft.pausedElapsedMs === null ? null : 0,
+});
+
+/** How much of the turn has gone. */
+function elapsedMs(draft: CupDraft): number {
+  if (draft.pausedElapsedMs !== null) return draft.pausedElapsedMs;
+  const elapsed = Date.now() - (draft.turnStartedAt?.getTime() ?? Date.now());
+  // An integer column: a draft left running for weeks must still stop.
+  return Math.min(elapsed, 2_000_000_000);
+}
+
+const MAX_CLOCK_SECONDS = 3600;
 
 /**
  * Make pick number `pickNo`. `teamId` is the team the caller may pick for, or
@@ -336,7 +354,7 @@ async function makePick(
   }
   return board.pool.length === 1
     ? { status: 'COMPLETE', turnStartedAt: null, pausedElapsedMs: null }
-    : freshTurn();
+    : freshTurn(draft);
 }
 
 /** Take back every pick from number `from` on. */
@@ -392,6 +410,20 @@ export const draftActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create'), mode: z.enum(['REAL', 'TEST']), ...settings }),
   z.object({ action: z.literal('settings'), draftId, ...settings }),
   z.object({ action: z.literal('start'), draftId }),
+  /** Stop or start the pick clock alone; picks go on. */
+  z.object({ action: z.literal('runClock'), draftId, running: z.boolean() }),
+  /**
+   * Change the time left. `pickNo` is the pick it was meant for, so time added
+   * as a pick lands does not go to the other team.
+   */
+  z.object({
+    action: z.literal('setClock'),
+    draftId,
+    pickNo,
+    change: z.enum(['add', 'set']),
+    /** To add (negative takes time off), or what the clock should now read. */
+    seconds: z.number().int().min(-MAX_CLOCK_SECONDS).max(MAX_CLOCK_SECONDS),
+  }),
   z.object({ action: z.literal('pause'), draftId }),
   z.object({ action: z.literal('resume'), draftId }),
   z.object({ action: z.literal('pick'), draftId, pickNo, golferId: z.string().min(1) }),
@@ -451,7 +483,11 @@ export async function runDraftAction(input: DraftAction): Promise<void> {
             throw createValidationError('Unknown team.');
           }
         }
+        // Turning the clock on mid-turn starts it full, not already run out.
+        const turnedOn =
+          draft.status === 'LIVE' && draft.secondsPerPick === null && input.secondsPerPick !== null;
         return {
+          ...(turnedOn ? freshTurn(draft) : {}),
           firstTeamId: input.firstTeamId,
           pickOrder: input.order,
           secondsPerPick: input.secondsPerPick,
@@ -462,14 +498,35 @@ export async function runDraftAction(input: DraftAction): Promise<void> {
         if (draft.mode === 'REAL') await requireNoEarlierPicks(tx, draft.seasonId);
         const { pool } = await loadBoard(tx, draft);
         if (!pool.length) throw createValidationError('There is nobody left to draft.');
-        return { status: 'LIVE', ...freshTurn() };
+        return { status: 'LIVE', ...freshTurn(draft) };
       }
-      case 'pause': {
+      case 'runClock':
+      case 'setClock': {
+        if (draft.status !== 'LIVE' && draft.status !== 'PAUSED') {
+          throw createValidationError('The draft is not running.');
+        }
+        if (draft.secondsPerPick === null) {
+          throw createValidationError('This draft has no clock. Choose a time per pick first.');
+        }
+        const elapsed = elapsedMs(draft);
+        if (input.action === 'runClock') {
+          if (!input.running) return { pausedElapsedMs: elapsed };
+          if (draft.status === 'PAUSED') throw createValidationError('Resume the draft to start its clock.');
+          return { turnStartedAt: new Date(Date.now() - elapsed), pausedElapsedMs: null };
+        }
+        const { nextPick } = await loadBoard(tx, draft);
+        if (input.pickNo !== nextPick) throw createValidationError('The draft has moved on. Try again.');
+        const limit = draft.secondsPerPick * 1000;
+        // From nothing, not from below it, when the time had already run out.
+        const from = input.change === 'add' ? Math.max(0, limit - elapsed) : 0;
+        const left = Math.min(MAX_CLOCK_SECONDS * 1000, Math.max(0, from + input.seconds * 1000));
+        return draft.pausedElapsedMs === null
+          ? { turnStartedAt: new Date(Date.now() - (limit - left)) }
+          : { pausedElapsedMs: Math.round(limit - left) };
+      }
+      case 'pause':
         if (draft.status !== 'LIVE') throw createValidationError('The draft is not running.');
-        const elapsed = Date.now() - (draft.turnStartedAt?.getTime() ?? Date.now());
-        // An integer column: a draft left running for weeks must still pause.
-        return { status: 'PAUSED', pausedElapsedMs: Math.min(elapsed, 2_000_000_000) };
-      }
+        return { status: 'PAUSED', pausedElapsedMs: elapsedMs(draft) };
       case 'resume':
         if (draft.status !== 'PAUSED') throw createValidationError('The draft is not paused.');
         return {
@@ -493,7 +550,7 @@ export async function runDraftAction(input: DraftAction): Promise<void> {
         // The team gets its full time again. A paused draft stays paused.
         return draft.status === 'PAUSED'
           ? { pausedElapsedMs: 0 }
-          : { status: 'LIVE', ...freshTurn() };
+          : { status: 'LIVE', ...freshTurn(draft) };
       }
       case 'reset':
         await removePicks(tx, draft, 1);

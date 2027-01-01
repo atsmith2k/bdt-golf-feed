@@ -44,6 +44,11 @@ export function teamOnClock(draft: DraftDTO): DraftTeamDTO | undefined {
   return draft.teams.find((t) => t.id === draft.upcoming[0]?.teamId);
 }
 
+/** Only the clock is stopped; picks can still be made. */
+export function clockStopped(draft: DraftDTO): boolean {
+  return draft.status === 'LIVE' && draft.stoppedRemainingMs !== null;
+}
+
 /** Time left on the pick. Nothing is picked automatically when it runs out. */
 export function PickClock({
   draft,
@@ -72,10 +77,10 @@ export function PickClock({
       ? now === null
         ? null
         : draft.turnEndsAt - (now + offset)
-      : draft.pausedRemainingMs;
+      : draft.stoppedRemainingMs;
   if (left === null) return null;
-  // Never more than the full time, even if this device's clock estimate is off.
-  const seconds = Math.min(draft.secondsPerPick ?? Infinity, Math.max(0, Math.ceil(left / 1000)));
+  // The estimate of the server's clock runs a little behind; don't show 2:01 for it.
+  const seconds = Math.max(0, Math.ceil(left / 1000 - 0.3));
   return (
     <span
       role="timer"
