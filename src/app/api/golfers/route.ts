@@ -24,6 +24,7 @@ export async function GET() {
       email: golfers.email,
       handicapIndex: golfers.handicapIndex,
       club: golfers.club,
+      active: golfers.active,
       lastSyncedAt: golfers.lastSyncedAt,
     })
     .from(golfers)

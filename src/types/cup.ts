@@ -88,6 +88,7 @@ export interface CupAdminGolferDTO {
   ghinNumber: string | null;
   fullName: string;
   handicapIndex: string;
+  active: boolean;
   email: string | null;
   pendingEmail: string | null;
   role: GolferRole;

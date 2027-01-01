@@ -23,6 +23,7 @@ export const adminAction = z.discriminatedUnion('action', [
   profile.extend({ action: z.literal('create'), email: email.or(z.literal('')).default('') }),
   profile.extend({ action: z.literal('edit'), id }),
   z.object({ action: z.literal('remove'), id }),
+  z.object({ action: z.enum(['deactivate', 'activate']), id }),
   z.object({ action: z.literal('invite'), email }),
   z.object({ action: z.enum(['resend','cancel','approve','decline']), id }),
 ]);
@@ -99,6 +100,18 @@ async function invite(req: Request, target: { email: string } | { id: string }) 
 
 export async function manageRoster(req: Request, input: z.infer<typeof adminAction>) {
   if (input.action === 'invite' || input.action === 'resend') return invite(req, input);
+  if (input.action === 'deactivate' || input.action === 'activate') {
+    const active = input.action === 'activate';
+    const [changed] = await db
+      .update(golfers)
+      .set({ active })
+      .where(eq(golfers.id, input.id))
+      .returning({ fullName: golfers.fullName });
+    if (!changed) throw stale();
+    return active
+      ? changed.fullName + ' reactivated on the roster.'
+      : changed.fullName + ' deactivated and excluded from the draft.';
+  }
   if (input.action === 'edit' || input.action === 'remove') {
     const where = and(eq(golfers.id, input.id), isNull(golfers.ghinNumber));
     const [changed] = input.action === 'edit'

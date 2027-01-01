@@ -66,7 +66,7 @@ export function DraftBoard({ seasonId, teams, golfers, assign }: Props) {
     .filter((g) => g.draftPick !== null)
     .sort((x, y) => (x.draftPick ?? 0) - (y.draftPick ?? 0));
   const available = golfers
-    .filter((g) => g.teamId === null)
+    .filter((g) => g.active && g.teamId === null)
     .sort((x, y) => Number.parseFloat(x.handicapIndex.replace('+', '-')) - Number.parseFloat(y.handicapIndex.replace('+', '-')));
   const nextPick = (picks[picks.length - 1]?.draftPick ?? 0) + 1;
   // Once picks exist they say what the order is, so a draft carried on from

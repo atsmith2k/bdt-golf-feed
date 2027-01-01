@@ -166,16 +166,18 @@ function SeasonForm({
                   className={INPUT}
                 >
                   <option value="">{slot === 0 ? 'No captain yet' : 'None'}</option>
-                  {golfers.map((g) => (
-                    <option
-                      key={g.id}
-                      value={g.id}
-                      // One captaincy each: taken everywhere but in this slot.
-                      disabled={chosen.includes(g.id) && team.captainIds[slot] !== g.id}
-                    >
-                      {g.fullName}
-                    </option>
-                  ))}
+                  {golfers
+                    .filter((g) => g.active || team.captainIds[slot] === g.id)
+                    .map((g) => (
+                      <option
+                        key={g.id}
+                        value={g.id}
+                        // One captaincy each: taken everywhere but in this slot.
+                        disabled={chosen.includes(g.id) && team.captainIds[slot] !== g.id}
+                      >
+                        {g.fullName}{!g.active ? ' (Inactive)' : ''}
+                      </option>
+                    ))}
                 </select>
               </label>
             ))}
@@ -236,7 +238,14 @@ function GolferRow({
   return (
     <tr className="border-t border-bdt-border/60 align-top">
       <td className="py-2 pr-3">
-        <div className="font-display text-base text-white">{golfer.fullName}</div>
+        <div className="font-display text-base text-white">
+          {golfer.fullName}
+          {!golfer.active && (
+            <span className="ml-2 rounded bg-bdt-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-bdt-muted">
+              Inactive
+            </span>
+          )}
+        </div>
         <div className="font-mono text-xs text-bdt-muted">
           {golfer.ghinNumber ? 'GHIN ' + golfer.ghinNumber : 'Manual'} · {golfer.handicapIndex}
         </div>
@@ -244,7 +253,7 @@ function GolferRow({
       <td className="py-2 pr-3">
         <select
           value={golfer.teamId ?? ''}
-          disabled={busy || teams.length !== 2}
+          disabled={busy || teams.length !== 2 || (!golfer.active && !golfer.teamId)}
           aria-label={`Team for ${golfer.fullName}`}
           onChange={(e) =>
             run(async () => {

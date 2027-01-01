@@ -253,6 +253,7 @@ export async function getCupAdminGolfers(): Promise<CupAdminGolferDTO[]> {
         ghinNumber: golfers.ghinNumber,
         fullName: golfers.fullName,
         handicapIndex: golfers.handicapIndex,
+        active: golfers.active,
         email: golfers.email,
         pendingEmail: golfers.pendingEmail,
         role: golfers.role,
@@ -480,6 +481,16 @@ export async function setTeamMember(
   const teams = await getTeams(season.id);
   if (!teams.some((t) => t.id === teamId)) throw createValidationError('Unknown team.');
 
+  const [targetGolfer] = await db
+    .select({ id: golfers.id, active: golfers.active })
+    .from(golfers)
+    .where(eq(golfers.id, golferId))
+    .limit(1);
+  if (!targetGolfer) throw createNotFoundError('Golfer not found.');
+  if (!targetGolfer.active) {
+    throw createValidationError('Reactivate this golfer before assigning them to a team.');
+  }
+
   const [current] = await db
     .select({ teamId: cupTeamMembers.teamId })
     .from(cupTeamMembers)
@@ -575,7 +586,7 @@ export async function getAvailableGolfers(): Promise<AvailableGolfer[]> {
   return db
     .select({ id: golfers.id, fullName: golfers.fullName, handicapIndex: golfers.handicapIndex })
     .from(golfers)
-    .where(notInArray(golfers.id, taken))
+    .where(and(eq(golfers.active, true), notInArray(golfers.id, taken)))
     .orderBy(asc(golfers.handicapIndexValue), asc(golfers.fullName));
 }
 

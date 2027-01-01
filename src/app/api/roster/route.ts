@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { db, golfers } from '@/lib/db';
 import type { RosterEntryDTO } from '@/types/golf';
 import { parseHandicapIndex } from '@/lib/utils/format';
@@ -23,7 +23,8 @@ export async function GET() {
         club: golfers.club,
         lastSyncedAt: golfers.lastSyncedAt,
       })
-      .from(golfers);
+      .from(golfers)
+      .where(eq(golfers.active, true));
 
     // Step 2: recent revisions, for the trend arrows.
     const trends = new Map<string, { latest: string; prior: string }>();

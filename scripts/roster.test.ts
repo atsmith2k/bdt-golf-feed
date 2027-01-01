@@ -197,4 +197,15 @@ test('manual profiles and one-use invitations with admin approval', async t => {
   await syncGolfer('12345');
   const inferredRow = (await db.select().from(scoresTbl)).find(s => s.id === '9002');
   assert.equal(inferredRow?.courseName, 'COVERED BRIDGE GC');
+
+  // Deactivating a golfer excludes them from the public roster and bulk GHIN sync; activating restores them.
+  const activeBefore = (await (await roster()).json()).roster.length;
+  const deactivateMsg = await manage({ action: 'deactivate', id: linked!.id });
+  assert.match(deactivateMsg, /deactivated/i);
+  assert.equal((await (await roster()).json()).roster.length, activeBefore - 1);
+  assert.equal((await syncAllGolfers()).length, 0);
+  const activateMsg = await manage({ action: 'activate', id: linked!.id });
+  assert.match(activateMsg, /reactivated/i);
+  assert.equal((await (await roster()).json()).roster.length, activeBefore);
+  assert.equal((await syncAllGolfers()).length, 1);
 });

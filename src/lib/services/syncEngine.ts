@@ -574,7 +574,10 @@ export async function syncGolfer(ghinNumber: string): Promise<SyncResult> {
  * Sync every golfer on the roster with bounded concurrency.
  */
 export async function syncAllGolfers(concurrency = 3): Promise<SyncResult[]> {
-  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers).where(isNotNull(golfers.ghinNumber));
+  const all = await db
+    .select({ ghinNumber: golfers.ghinNumber })
+    .from(golfers)
+    .where(and(isNotNull(golfers.ghinNumber), eq(golfers.active, true)));
   const results: SyncResult[] = [];
   let cursor = 0;
 
@@ -619,7 +622,10 @@ export async function backfillGolferFeed(ghinNumber: string): Promise<BackfillRe
 }
 
 export async function backfillRosterFeed(): Promise<BackfillResult[]> {
-  const all = await db.select({ ghinNumber: golfers.ghinNumber }).from(golfers).where(isNotNull(golfers.ghinNumber));
+  const all = await db
+    .select({ ghinNumber: golfers.ghinNumber })
+    .from(golfers)
+    .where(and(isNotNull(golfers.ghinNumber), eq(golfers.active, true)));
   const out: BackfillResult[] = [];
   for (const g of all) {
     if (!g.ghinNumber) continue;

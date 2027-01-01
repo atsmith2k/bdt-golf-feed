@@ -32,6 +32,8 @@ export const golfers = pgTable('Golfer', {
   club: text('club'),
   association: text('association'),
   status: text('status').notNull().default('Active'),
+  /** False when deactivated by an admin (excluded from the public roster, sync and draft). */
+  active: boolean('active').notNull().default(true),
   revisionDate: text('revisionDate'),
   /** Sign-in address, lower-cased. Attached by an admin or claimed by the golfer. */
   email: text('email').unique('Golfer_email_unique'),

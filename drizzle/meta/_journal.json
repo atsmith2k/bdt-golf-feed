@@ -71,6 +71,13 @@
       "when": 1797984000000,
       "tag": "0009_roster_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798761600000,
+      "tag": "0010_golfer_active",
+      "breakpoints": true
     }
   ]
 }

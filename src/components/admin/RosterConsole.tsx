@@ -13,6 +13,7 @@ interface Player {
   club: string | null;
   handicapIndex: string;
   ghinNumber: string | null;
+  active: boolean;
   lastSyncedAt: string;
 }
 
@@ -62,8 +63,16 @@ export function RosterConsole() {
   const pending = all.filter(r => r.state === 'pending');
   const sent = all.filter(r => r.state === 'invited');
   const manual = players.filter(p => !p.ghinNumber).length;
+  const inactive = players.filter(p => !p.active).length;
   const visible = players.filter(p =>
-    (!filter || (filter === 'manual' ? !p.ghinNumber : p.ghinNumber)) &&
+    (!filter ||
+      (filter === 'active'
+        ? p.active
+        : filter === 'inactive'
+          ? !p.active
+          : filter === 'manual'
+            ? !p.ghinNumber
+            : Boolean(p.ghinNumber))) &&
     [p.fullName, p.email, p.ghinNumber, p.club].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
   );
 
@@ -125,6 +134,14 @@ export function RosterConsole() {
     if (confirm(prompts[choice])) void run('Updating request', () => action({ action: choice, id: r.id }));
   }
 
+  function toggleActive(p: Player) {
+    if (p.active && !confirm('Deactivate ' + p.fullName + '? They will be excluded from the public roster, GHIN sync and the draft, and can be reactivated anytime.')) return;
+    void run(
+      p.active ? 'Deactivating golfer' : 'Activating golfer',
+      () => action({ action: p.active ? 'deactivate' : 'activate', id: p.id }),
+    );
+  }
+
   function remove(p: Player) {
     if (!confirm('Remove ' + p.fullName + '? This permanently deletes their profile, sign-in access and associated data.')) return;
     void run('Removing golfer', async () => {
@@ -147,7 +164,10 @@ export function RosterConsole() {
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-2xl tracking-[0.2em]"><span className="bdt-rule" />ROSTER</h2>
         <div className="flex gap-3 text-xs font-mono text-bdt-muted">
-          <span>{players.length} total</span><span>{players.length - manual} GHIN</span><span>{manual} manual</span>
+          <span>{players.length - inactive} active</span>
+          {inactive > 0 && <span>{inactive} inactive</span>}
+          <span>{players.length - manual} GHIN</span>
+          <span>{manual} manual</span>
         </div>
       </header>
       <fieldset disabled={!!busy} className="min-w-0">
@@ -166,7 +186,11 @@ export function RosterConsole() {
             <div className="flex flex-wrap items-center gap-2">
               <input aria-label="Search roster" type="search" className={fieldClass + ' mt-0 flex-1 basis-52'} placeholder="Search name, club, email or GHIN" value={query} onChange={e => setQuery(e.target.value)} />
               <select aria-label="Roster source" className="rounded border border-bdt-border bg-bdt-bg p-3 text-sm" value={filter} onChange={e => setFilter(e.target.value)}>
-                <option value="">All players</option><option value="ghin">GHIN</option><option value="manual">Manual</option>
+                <option value="">All players</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="ghin">GHIN</option>
+                <option value="manual">Manual</option>
               </select>
             </div>
             <div className="my-3 flex flex-wrap items-center gap-2">
@@ -177,9 +201,10 @@ export function RosterConsole() {
             {!visible.length && <p className="py-6 text-center text-bdt-muted">{roster.isLoading ? 'Loading roster…' : 'No matching players.'}</p>}
             <ul className="max-h-[42rem] overflow-y-auto pr-1">
               {visible.map(p => (
-                <li key={p.id} className="flex flex-wrap items-center gap-3 border-t border-bdt-border/70 py-4">
+                <li key={p.id} className={'flex flex-wrap items-center gap-3 border-t border-bdt-border/70 py-4' + (p.active ? '' : ' opacity-70')}>
                   <div className="min-w-0 flex-1 basis-52 break-words">
                     <a className="text-base font-semibold text-white hover:underline" href={'/roster/' + encodeURIComponent(p.ghinNumber ?? 'manual-' + p.id)}>{p.fullName}</a>
+                    {!p.active && <span className="ml-2 rounded bg-bdt-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-bdt-muted">Inactive</span>}
                     <p className="mt-1 text-xs text-bdt-muted">{p.ghinNumber ? 'GHIN ' + p.ghinNumber + ' · Synced ' + date(p.lastSyncedAt) : 'Manual'}{p.club && ' · ' + p.club}</p>
                     {p.email && <p className="mt-1 text-xs text-bdt-muted">{p.email}</p>}
                   </div>
@@ -189,6 +214,7 @@ export function RosterConsole() {
                       <button className={secondary} onClick={() => sync('sync', p.ghinNumber!)}>Sync</button>
                       <button className={secondary} onClick={() => sync('backfill', p.ghinNumber!)}>Backfill</button>
                     </> : <button className={secondary} onClick={() => { select('Add manually'); setEditing(p); }}>Edit</button>}
+                    <button className={secondary} onClick={() => toggleActive(p)}>{p.active ? 'Deactivate' : 'Activate'}</button>
                     <button className="px-2 py-2 text-xs text-rose-200 hover:underline" onClick={() => remove(p)}>Remove</button>
                   </div>
                 </li>
