@@ -286,8 +286,8 @@ export async function getCupAdminGolfers(): Promise<CupAdminGolferDTO[]> {
  * a change from elsewhere would leave the presentation screen and the pick
  * order wrong. A rehearsal touches no teams, so it blocks nothing.
  */
-async function requireNoRunningDraft(seasonId: string): Promise<void> {
-  const running = await db
+async function requireNoRunningDraft(seasonId: string, ex: typeof db | Tx = db): Promise<void> {
+  const running = await ex
     .select({ id: cupDrafts.id })
     .from(cupDrafts)
     .where(
@@ -656,12 +656,56 @@ export async function changeOwnRoster(
 
 export const golferAccessSchema = z.object({
   email: z.union([z.email().max(254), z.literal(''), z.null()]).optional(),
-  role: z.enum(['PLAYER', 'COMMITTEE', 'ADMIN']).optional(),
+  /**
+   * CAPTAIN makes them a captain of the team they are on; it is kept on the
+   * team, not the golfer. PLAYER and COMMITTEE end a captaincy, ADMIN does not.
+   */
+  role: z.enum(['PLAYER', 'CAPTAIN', 'COMMITTEE', 'ADMIN']).optional(),
   /** Accept the address the golfer claimed for themselves. */
   approvePending: z.boolean().optional(),
   rejectPending: z.boolean().optional(),
 });
 export type GolferAccessInput = z.infer<typeof golferAccessSchema>;
+
+/** Make a golfer a captain of the team they are on, or end their captaincy. */
+async function setCaptaincy(golferId: string, captain: boolean): Promise<void> {
+  const season = await getCurrentSeason();
+  if (!season) {
+    if (captain) throw createValidationError('Set up the season first.');
+    return;
+  }
+  await db.transaction(async (tx) => {
+    await lockSeason(tx, season.id);
+    const teams = await getTeams(season.id, tx);
+    const current = teams.find((t) => captainIdsOf(t).includes(golferId));
+    if (Boolean(current) === captain) return;
+    await requireNoRunningDraft(season.id, tx);
+
+    if (current) {
+      await tx
+        .update(cupTeams)
+        .set(current.captainId === golferId ? { captainId: null } : { coCaptainId: null })
+        .where(eq(cupTeams.id, current.id));
+    } else {
+      const [member] = await tx
+        .select({ teamId: cupTeamMembers.teamId })
+        .from(cupTeamMembers)
+        .where(and(eq(cupTeamMembers.seasonId, season.id), eq(cupTeamMembers.golferId, golferId)))
+        .limit(1);
+      const team = teams.find((t) => t.id === member?.teamId);
+      if (!team) throw createValidationError('Put them on a team first, then make them captain.');
+      if (team.captainId && team.coCaptainId) {
+        throw createValidationError(`${team.name} already has two captains. Change one of them first.`);
+      }
+      await tx
+        .update(cupTeams)
+        .set(team.captainId ? { coCaptainId: golferId } : { captainId: golferId })
+        .where(eq(cupTeams.id, team.id));
+    }
+    // An unnamed team is called after its captains in every result story.
+    await syncSeasonFeed(tx, season.id);
+  });
+}
 
 export async function setGolferAccess(golferId: string, input: GolferAccessInput): Promise<void> {
   const [golfer] = await db.select().from(golfers).where(eq(golfers.id, golferId)).limit(1);
@@ -688,7 +732,9 @@ export async function setGolferAccess(golferId: string, input: GolferAccessInput
     patch.notifyWeekly = false;
     patch.unsubscribeToken = null;
   }
-  if (input.role !== undefined) patch.role = input.role;
+  // A captain who is also on the committee stays on it.
+  if (input.role === 'CAPTAIN') patch.role = golfer.role === 'ADMIN' ? 'PLAYER' : golfer.role;
+  else if (input.role !== undefined) patch.role = input.role;
   if (Object.keys(patch).length === 0) return;
 
   if (patch.email) {
@@ -702,12 +748,15 @@ export async function setGolferAccess(golferId: string, input: GolferAccessInput
     }
   }
 
+  if (input.role !== undefined && input.role !== 'ADMIN') {
+    await setCaptaincy(golferId, input.role === 'CAPTAIN');
+  }
   await db.update(golfers).set(patch).where(eq(golfers.id, golferId));
 
   // A changed address must not leave the old owner signed in, or a link sent
   // to the old address usable.
   if (emailChanged) await endAllSessions(golferId);
-  if ((patch.role ?? golfer.role) !== 'PLAYER') await holdBackSelfClaimedEmail(golferId);
+  if (input.role === 'CAPTAIN' || (patch.role ?? golfer.role) !== 'PLAYER') await holdBackSelfClaimedEmail(golferId);
 }
 
 // ---------------------------------------------------------------------------

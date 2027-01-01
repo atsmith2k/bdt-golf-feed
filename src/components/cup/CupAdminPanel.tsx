@@ -6,7 +6,6 @@ import {
   DEFAULT_TEAM_COLORS,
   type CupAdminGolferDTO,
   type CupStateDTO,
-  type GolferRole,
 } from '@/types/cup';
 import { DraftBoard } from './DraftBoard';
 import { LiveDraftPanel } from './LiveDraftPanel';
@@ -234,6 +233,18 @@ function GolferRow({
   }
 
   const access = (body: unknown) => send(`/api/cup/admin/golfers/${golfer.id}`, 'PATCH', body);
+  const isCaptain = teams.some((t) => t.captainIds.includes(golfer.id));
+  const role = golfer.role !== 'ADMIN' && isCaptain ? 'CAPTAIN' : golfer.role;
+
+  function changeRole(next: string) {
+    const ends = isCaptain && (next === 'PLAYER' || next === 'COMMITTEE');
+    if (ends && !confirm(`${golfer.fullName} will no longer be a captain, but stays on the team. Continue?`)) return;
+    void run(async () => {
+      await access({ role: next });
+      return `${golfer.fullName}: role updated.`;
+    });
+  }
+
   const emailChanged = email.trim().toLowerCase() !== (golfer.email ?? '');
 
   return (
@@ -241,6 +252,9 @@ function GolferRow({
       <td className="py-2 pr-3">
         <div className="font-display text-base text-white">
           {golfer.fullName}
+          {golfer.role === 'ADMIN' && isCaptain && (
+            <span className="ml-2 bdt-chip bg-bdt-gold text-black">Captain</span>
+          )}
           {!golfer.active && (
             <span className="ml-2 rounded bg-bdt-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-bdt-muted">
               Inactive
@@ -277,18 +291,16 @@ function GolferRow({
       </td>
       <td className="py-2 pr-3">
         <select
-          value={golfer.role}
+          value={role}
           disabled={busy}
           aria-label={`Role for ${golfer.fullName}`}
-          onChange={(e) =>
-            run(async () => {
-              await access({ role: e.target.value as GolferRole });
-              return `${golfer.fullName}: role updated.`;
-            })
-          }
-          className={`${INPUT} py-1 text-sm`}
+          onChange={(e) => changeRole(e.target.value)}
+          className={`${INPUT} py-1 text-sm w-32`}
         >
           <option value="PLAYER">Player</option>
+          <option value="CAPTAIN" disabled={!golfer.teamId}>
+            {golfer.teamId ? 'Captain' : 'Captain (pick a team first)'}
+          </option>
           <option value="COMMITTEE">Committee</option>
           <option value="ADMIN">Admin</option>
         </select>
@@ -501,8 +513,9 @@ export function CupAdminPanel() {
           RYDER CUP · SEASON
         </h2>
         <SeasonForm
-          // Reset the drafts when a different season loads.
-          key={cup.data.season?.id ?? 'none'}
+          // Reset the form when a different season loads, or when captains were
+          // changed in the table below: saving the old ones would undo that.
+          key={[cup.data.season?.id, ...cup.data.teams.map((t) => t.captainIds.join('+'))].join(':')}
           state={cup.data}
           golfers={golfers}
           onSaved={changed}
@@ -542,8 +555,8 @@ export function CupAdminPanel() {
           )}
         </div>
         <p className="text-xs font-mono text-bdt-muted">
-          Captains, committee members and admins can add matches and report results. A captain is
-          whoever the season names above.{' '}
+          Captains, committee members and admins can add matches and report results. Each team can
+          have two captains, set here or in the season above.{' '}
           {access.data.emailConfigured
             ? 'Sign-in links are sent by email.'
             : 'Email is not configured on this server, so sign-in links are not sent: use “Get link” and send it to the golfer yourself.'}

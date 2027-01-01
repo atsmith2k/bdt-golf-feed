@@ -7,7 +7,7 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { drizzle } from 'drizzle-orm/pglite';
 import { cupTeamMembers, db, golfers, schema } from '../src/lib/db';
 import { teamOnTheClock } from '../src/lib/draftOrder';
-import { getCupState, saveSeasonSetup, setTeamMember, updateTeamIdentity } from '../src/lib/services/cup';
+import { getCupState, saveSeasonSetup, setGolferAccess, setTeamMember, updateTeamIdentity } from '../src/lib/services/cup';
 import {
   getAdminDraft,
   getCaptainDraft,
@@ -192,4 +192,23 @@ test('resetting a real draft empties the teams back to the captains', async () =
   await runDraftAction({ action: 'reset', draftId });
   assert.equal((await db.select().from(cupTeamMembers)).length, 4);
   assert.equal((await state()).pool.length, 6);
+});
+
+test('the captain role sets and ends a captaincy', async () => {
+  const captains = async () => (await getCupState()).teams.map((t) => t.captainIds.map((id) => ids.indexOf(id)));
+  await assert.rejects(setGolferAccess(ids[5], { role: 'CAPTAIN' }), /on a team first/);
+  await setTeamMember(ids[5], teams[0]);
+  await assert.rejects(setGolferAccess(ids[5], { role: 'CAPTAIN' }), /already has two captains/);
+  await setGolferAccess(ids[0], { role: 'PLAYER' });
+  await setGolferAccess(ids[5], { role: 'CAPTAIN' });
+  assert.deepEqual(await captains(), [[5, 1], [2, 3]]);
+  assert.equal((await getCupState()).teams[0].members.length, 3); // the old captain still plays
+
+  await setGolferAccess(ids[5], { role: 'ADMIN' }); // admins may captain too
+  assert.deepEqual(await captains(), [[5, 1], [2, 3]]);
+
+  const { id: draftId } = await open('REAL');
+  await runDraftAction({ action: 'start', draftId });
+  await assert.rejects(setGolferAccess(ids[5], { role: 'PLAYER' }), /live draft is running/);
+  assert.deepEqual(await captains(), [[5, 1], [2, 3]]);
 });
