@@ -1,7 +1,5 @@
-import { BroadcastHeader } from '@/components/BroadcastHeader';
-import { NavTabs } from '@/components/NavTabs';
-import { Ticker } from '@/components/Ticker';
 import { CupBoard } from '@/components/cup/CupBoard';
+import { CupPage } from '@/components/cup/CupPage';
 import { getCupState } from '@/lib/services/cup';
 import { getViewer, toViewerDTO } from '@/lib/services/session';
 import type { CupStateDTO, ViewerDTO } from '@/types/cup';
@@ -40,17 +38,8 @@ export default async function RyderCupPage() {
   const { state, viewer } = await load();
 
   return (
-    <div className="min-h-screen flex flex-col">
-      <BroadcastHeader />
-      <NavTabs />
-
-      <main className="relative z-10 flex-1 px-4 md:px-8 py-6 pb-20 w-full max-w-5xl mx-auto">
-        <CupBoard initialState={state} initialViewer={viewer} />
-      </main>
-
-      <div className="sticky bottom-0 z-20">
-        <Ticker />
-      </div>
-    </div>
+    <CupPage>
+      <CupBoard initialState={state} initialViewer={viewer} />
+    </CupPage>
   );
 }

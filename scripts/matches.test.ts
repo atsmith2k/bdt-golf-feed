@@ -17,6 +17,7 @@ import {
   updateMatch,
 } from '../src/lib/services/cup';
 import { buildWeeklyRecap, tourDate } from '../src/lib/services/cupRecap';
+import { cupStandings } from '../src/lib/cupStandings';
 import { formatNet, isCaptainsMatch } from '../src/types/cup';
 
 test('results, points and permissions', async (t) => {
@@ -80,6 +81,13 @@ test('results, points and permissions', async (t) => {
   const state = await getCupState();
   const keys = state.matches.filter((m) => m.keyMatch);
   assert.deepEqual(keys.map((m) => isCaptainsMatch(m, state.teams)).sort(), [false, true]);
+
+  // Ann +5; Fay +2; Bob +1; Cal -2; Dee and Eve -3: level on points and wins, so they share a rank.
+  const table = cupStandings(state);
+  assert.deepEqual(table.map((r) => [r.rank, r.member.fullName, r.member.record.net]), [
+    [1, 'Ann', 5], [2, 'Fay', 2], [3, 'Bob', 1], [4, 'Cal', -2], [5, 'Dee', -3], [5, 'Eve', -3],
+  ]);
+  assert.deepEqual(table.filter((r) => !r.keyResults.length).map((r) => r.member.fullName), ['Bob', 'Eve']);
 
   // Players: only matches they were in, always with a result.
   await assert.rejects(createMatch(match([cal], [fay], red), player(bob)), /matches you played in/);
