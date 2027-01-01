@@ -259,8 +259,16 @@ export const cupSeasons = pgTable('CupSeason', {
   name: text('name').notNull(),
   /** ACTIVE | COMPLETE. The newest ACTIVE season is the one the site shows. */
   status: text('status').notNull().default('ACTIVE'),
-  /** Points that clinch the cup, when the league sets a target. */
+  /** No longer used: the final day decides the cup (src/lib/cupScore.ts). */
   pointsToWin: doublePrecision('pointsToWin'),
+  /** YYYY-MM-DD: the last day a regular-season match can be played. */
+  seasonEndsOn: text('seasonEndsOn'),
+  /** YYYY-MM-DD */
+  finalDate: text('finalDate'),
+  /** Set when the final day starts, which closes the regular season. */
+  finalStartedAt: timestamp('finalStartedAt', { withTimezone: true, mode: 'date' }),
+  /** Only when both the season and the final day ended level. */
+  playoffWinnerTeamId: text('playoffWinnerTeamId'),
   createdAt: timestamp('createdAt', { withTimezone: true, mode: 'date' })
     .notNull()
     .defaultNow(),
@@ -304,6 +312,8 @@ export const cupTeamMembers = pgTable(
       .references(() => cupTeams.id, { onDelete: 'cascade' }),
     /** Overall pick number (1, 2, 3...) when the golfer was taken in the draft. */
     draftPick: integer('draftPick'),
+    /** Plays only one session (18 holes) of the final day. */
+    oneSession: boolean('oneSession').notNull().default(false),
   },
   (t) => ({
     // A golfer plays for one team per season.
@@ -326,6 +336,10 @@ export const cupMatches = pgTable(
     points: doublePrecision('points').notNull().default(1),
     /** A 3-point match. Each player should have one in a season. */
     keyMatch: boolean('keyMatch').notNull().default(false),
+    /** SEASON | FINAL (the final day) */
+    stage: text('stage').notNull().default('SEASON'),
+    /** HH:MM, for the final day's tee sheet. */
+    teeTime: text('teeTime'),
     /** SCHEDULED | FINAL */
     status: text('status').notNull().default('SCHEDULED'),
     /** The winner of a FINAL match. Null on a FINAL match means tied. */

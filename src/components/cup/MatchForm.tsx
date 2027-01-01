@@ -10,6 +10,7 @@ import {
   formatCupDate,
   formatCupPoints,
   type CupMatchDTO,
+  type MatchStage,
   type CupStateDTO,
   type RecentRoundDTO,
   type ViewerDTO,
@@ -32,9 +33,17 @@ const loadRounds = async (url: string): Promise<RecentRoundDTO[]> => {
   return res.ok ? (await res.json()).rounds : [];
 };
 
+export interface MatchPreset {
+  sessionName: string;
+  teeTime: string;
+}
+
 interface Props {
   state: CupStateDTO;
   viewer: ViewerDTO;
+  stage: MatchStage;
+  /** Where a new final-day match goes on the tee sheet. */
+  preset?: MatchPreset;
   /** The match being reported or edited; omit to add a new one. */
   match?: CupMatchDTO;
   onSaved: () => void;
@@ -46,12 +55,15 @@ interface Props {
  * A player posts and corrects their own matches. Captains, the committee and
  * admins (`viewer.canReport`) can also schedule, set unusual points and delete.
  */
-export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
+export function MatchForm({ state, viewer, stage, preset, match, onSaved, onCancel }: Props) {
   const { teams } = state;
   const full = viewer.canReport;
+  const isFinalDay = stage === 'FINAL';
+  // The final day is planned before it can be played.
+  const canResult = !isFinalDay || Boolean(state.season?.finalStarted);
   const names = CUP_FORMATS.map((f) => f.label);
   const [game, setGame] = useState(
-    !match ? 'Singles' : names.includes(match.format) ? match.format : OTHER,
+    !match ? (isFinalDay ? 'Shamble' : 'Singles') : names.includes(match.format) ? match.format : OTHER,
   );
   const [otherGame, setOtherGame] = useState(match && !names.includes(match.format) ? match.format : '');
   const [keyMatch, setKeyMatch] = useState(match?.keyMatch ?? false);
@@ -70,9 +82,12 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
     match?.status === 'FINAL' ? (match.winnerTeamId ?? 'HALVED') : null,
   );
   const [margin, setMargin] = useState(match?.margin ?? '');
-  const [playDate, setPlayDate] = useState(match ? (match.playDate ?? '') : full ? '' : today());
+  const [playDate, setPlayDate] = useState(
+    match ? (match.playDate ?? '') : isFinalDay ? (state.season?.finalDate ?? '') : full ? '' : today(),
+  );
   const [course, setCourse] = useState(match?.course ?? '');
-  const [sessionName, setSessionName] = useState(match?.sessionName ?? '');
+  const [sessionName, setSessionName] = useState(match?.sessionName ?? preset?.sessionName ?? '');
+  const [teeTime, setTeeTime] = useState(match?.teeTime ?? preset?.teeTime ?? '');
   const [notes, setNotes] = useState(match?.notes ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -145,12 +160,13 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
       course,
       sessionName,
       notes,
+      ...(isFinalDay && full ? { teeTime: teeTime || null } : {}),
     };
     const send = async (allowRepeat: boolean) => {
       const res = await fetch(match ? `/api/cup/matches/${match.id}` : '/api/cup/matches', {
         method: match ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(match ? body : { ...body, allowRepeat }),
+        body: JSON.stringify(match ? body : { ...body, stage, allowRepeat }),
       });
       return { res, json: await res.json().catch(() => ({})) };
     };
@@ -201,15 +217,39 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
     <form onSubmit={save} className="bdt-card p-4 md:p-5 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3">
         <h3 className="font-display tracking-[0.1em] text-2xl text-bdt-cream">
-          {match ? (match.status === 'FINAL' ? 'Edit result' : 'Post result') : full ? 'Add a match' : 'Post a result'}
+          {match ? (match.status === 'FINAL' ? 'Edit result' : canResult ? 'Post result' : 'Edit match') : isFinalDay ? 'Add to the final day' : full ? 'Add a match' : 'Post a result'}
         </h3>
         <button type="button" onClick={onCancel} className="text-sm text-bdt-muted hover:text-bdt-cream">
           Cancel
         </button>
       </div>
 
+      {isFinalDay && full && (
+        <div className="grid grid-cols-2 gap-4">
+          <label className="flex flex-col gap-1">
+            <span className={LABEL}>Session</span>
+            <input
+              value={sessionName}
+              onChange={(e) => setSessionName(e.target.value)}
+              placeholder="Morning"
+              maxLength={40}
+              className={`${INPUT} text-base`}
+            />
+          </label>
+          <label className="flex flex-col gap-1">
+            <span className={LABEL}>Tee time</span>
+            <input
+              type="time"
+              value={teeTime}
+              onChange={(e) => setTeeTime(e.target.value)}
+              className={`${INPUT} text-base`}
+            />
+          </label>
+        </div>
+      )}
+
       <div className="flex flex-col gap-2">
-        <span className={LABEL}>Who played</span>
+        <span className={LABEL}>{canResult ? 'Who played' : 'Who is playing'}</span>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {teams.map((team) => (
             <fieldset key={team.id} className="min-w-0">
@@ -292,7 +332,7 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
         </div>
       </div>
 
-      <div className="flex flex-col gap-2">
+      {canResult && <div className="flex flex-col gap-2">
         <span className={LABEL}>Who won{full ? ' · leave unpicked to put it on the schedule' : ''}</span>
         <div className="grid grid-cols-3 gap-2">
           {[teams[0], null, teams[1]].map((team) => {
@@ -322,9 +362,9 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
             className={`${INPUT} text-base`}
           />
         )}
-      </div>
+      </div>}
 
-      <div className="flex flex-col gap-3">
+      {!isFinalDay && <div className="flex flex-col gap-3">
         {suggestions.length > 0 && (
           <div className="flex flex-col gap-2">
             <span className={LABEL}>From their GHIN rounds</span>
@@ -374,11 +414,11 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
             </datalist>
           </label>
         </div>
-      </div>
+      </div>}
 
-      <details open={Boolean(match && (match.sessionName || match.notes))}>
+      <details open={Boolean(match && ((!isFinalDay && match.sessionName) || match.notes))}>
         <summary className="cursor-pointer text-sm text-bdt-muted hover:text-bdt-cream">
-          {full ? 'Points, session and notes' : 'Session and notes'}
+          {[full && 'points', !isFinalDay && 'session', 'notes'].filter(Boolean).join(', ').replace(/^./, (c) => c.toUpperCase())}
         </summary>
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
           {full && (
@@ -395,16 +435,16 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
               />
             </label>
           )}
-          <label className="flex flex-col gap-1">
+          {!isFinalDay && <label className="flex flex-col gap-1">
             <span className={LABEL}>Session</span>
             <input
               value={sessionName}
               onChange={(e) => setSessionName(e.target.value)}
-              placeholder="e.g. Trip, morning"
+              placeholder="e.g. Member-guest"
               maxLength={40}
               className={`${INPUT} text-base`}
             />
-          </label>
+          </label>}
           <label className="flex flex-col gap-1 sm:col-span-2">
             <span className={LABEL}>Notes</span>
             <textarea
@@ -430,7 +470,7 @@ export function MatchForm({ state, viewer, match, onSaved, onCancel }: Props) {
           disabled={busy}
           className="bg-bdt-red text-white px-6 py-3 font-semibold text-lg rounded-sm disabled:opacity-50 hover:bg-bdt-redDeep transition-colors"
         >
-          {busy ? 'Saving…' : result !== null || !full ? 'Post result' : 'Save to schedule'}
+          {busy ? 'Saving…' : result !== null || !full ? 'Post result' : isFinalDay ? 'Save to the tee sheet' : 'Save to schedule'}
         </button>
         {match && full && (
           <button

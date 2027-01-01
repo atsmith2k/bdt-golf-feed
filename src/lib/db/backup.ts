@@ -55,7 +55,8 @@ export const TABLES_ADDED_LATER: ReadonlySet<string> = new Set([
 // an older row needs these filled in. A value in the row always wins.
 const COLUMN_DEFAULTS: Record<string, Record<string, unknown>> = {
   Golfer: { role: 'PLAYER', notifyResults: false, notifyWeekly: false, emailApproved: false, active: true },
-  CupMatch: { keyMatch: false },
+  CupMatch: { keyMatch: false, stage: 'SEASON' },
+  CupTeamMember: { oneSession: false },
 };
 
 export const DUMP_FORMAT = 'bdt-golf-feed-dump';

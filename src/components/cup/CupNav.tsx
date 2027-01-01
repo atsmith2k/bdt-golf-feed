@@ -7,6 +7,7 @@ import clsx from 'clsx';
 const PAGES = [
   { href: '/ryder-cup', label: 'Scoreboard' },
   { href: '/ryder-cup/standings', label: 'Standings' },
+  { href: '/ryder-cup/final-day', label: 'Final day' },
 ] as const;
 
 /** Moves between the Ryder Cup's own pages. */

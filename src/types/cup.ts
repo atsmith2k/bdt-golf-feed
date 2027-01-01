@@ -45,6 +45,8 @@ export interface CupMemberDTO {
   isCaptain: boolean;
   /** Overall draft pick number, when the golfer was drafted. */
   draftPick: number | null;
+  /** Playing only one session of the final day. */
+  oneSession: boolean;
   record: CupRecordDTO;
 }
 
@@ -57,9 +59,30 @@ export interface CupTeamDTO {
   color: string;
   /** Up to two captains. */
   captainIds: string[];
+  /** The score to show: the regular season's, then the final day's with its head start. */
   points: number;
   record: CupRecordDTO;
   members: CupMemberDTO[];
+}
+
+/** A regular-season match, or one on the final day. */
+export type MatchStage = 'SEASON' | 'FINAL';
+
+/** Every pair is in the order of `teams`. */
+export interface CupScoreDTO {
+  season: [number, number];
+  /** What the season's lead is worth on the final day. */
+  headStart: [number, number];
+  /** Points won on the final day itself. */
+  final: [number, number];
+  /** Regular-season points until the final day starts, then head start plus final. */
+  total: [number, number];
+  /** Points in final-day matches still to be played. */
+  remaining: number;
+  /** Index of the team that has won the cup, as soon as it cannot be caught. */
+  winner: 0 | 1 | null;
+  /** Level on everything: a playoff decides it. */
+  playoff: boolean;
 }
 
 export interface CupMatchSideDTO {
@@ -72,6 +95,9 @@ export interface CupMatchDTO {
   format: string;
   points: number;
   keyMatch: boolean;
+  stage: MatchStage;
+  /** HH:MM, on the final day. */
+  teeTime: string | null;
   status: 'SCHEDULED' | 'FINAL';
   /** Null on a FINAL match means it was tied. */
   winnerTeamId: string | null;
@@ -92,8 +118,14 @@ export interface CupStateDTO {
     id: string;
     name: string;
     status: 'ACTIVE' | 'COMPLETE';
-    pointsToWin: number | null;
+    /** YYYY-MM-DD: the last day for regular-season matches. */
+    seasonEndsOn: string | null;
+    finalDate: string | null;
+    /** The regular season is closed and the final day decides the cup. */
+    finalStarted: boolean;
   } | null;
+  /** Null until there are two teams. */
+  score: CupScoreDTO | null;
   /** Two teams in scoreboard order, or empty before set-up. */
   teams: CupTeamDTO[];
   matches: CupMatchDTO[];

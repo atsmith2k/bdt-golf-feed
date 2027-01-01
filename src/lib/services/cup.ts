@@ -28,6 +28,7 @@ import {
   createUnauthorizedError,
   createValidationError,
 } from '@/lib/utils/error';
+import { cupScore } from '@/lib/cupScore';
 import { buildCupResultStory, type CupNewsSide } from '@/lib/services/cupNews';
 import { endAllSessions, normalizeEmail } from '@/lib/services/session';
 import { KEY_MATCH_POINTS, MATCH_POINTS, netPoints, pointsWon } from '@/types/cup';
@@ -38,7 +39,9 @@ import type {
   CupStateDTO,
   CupTeamDTO,
   GolferRole,
+  CupScoreDTO,
   MatchActor,
+  MatchStage,
   RecentRoundDTO,
 } from '@/types/cup';
 
@@ -107,6 +110,20 @@ function addResult(record: CupRecordDTO, match: CupMatch, teamId: string) {
   record.net += netPoints(match, teamId);
 }
 
+function stageOf(match: Pick<CupMatch, 'stage'>): MatchStage {
+  return match.stage === 'FINAL' ? 'FINAL' : 'SEASON';
+}
+
+function scoreOf(season: CupSeason, teams: { id: string }[], matches: CupMatch[]): CupScoreDTO | null {
+  if (teams.length !== 2) return null;
+  return cupScore({
+    teamIds: [teams[0].id, teams[1].id],
+    matches: matches.map((m) => ({ ...m, stage: stageOf(m) })),
+    finalStarted: season.finalStartedAt !== null,
+    playoffWinnerTeamId: season.playoffWinnerTeamId,
+  });
+}
+
 /** Scheduled matches first (soonest first), then results (newest first). */
 function compareMatches(a: CupMatchDTO, b: CupMatchDTO): number {
   if (a.status !== b.status) return a.status === 'SCHEDULED' ? -1 : 1;
@@ -121,7 +138,7 @@ function compareMatches(a: CupMatchDTO, b: CupMatchDTO): number {
 
 export async function getCupState(): Promise<CupStateDTO> {
   const season = await getCurrentSeason();
-  if (!season) return { season: null, teams: [], matches: [] };
+  if (!season) return { season: null, score: null, teams: [], matches: [] };
 
   const [teams, memberRows, matchRows] = await Promise.all([
     getTeams(season.id),
@@ -129,6 +146,7 @@ export async function getCupState(): Promise<CupStateDTO> {
       .select({
         teamId: cupTeamMembers.teamId,
         draftPick: cupTeamMembers.draftPick,
+        oneSession: cupTeamMembers.oneSession,
         golferId: golfers.id,
         ghinNumber: golfers.ghinNumber,
         fullName: golfers.fullName,
@@ -190,6 +208,8 @@ export async function getCupState(): Promise<CupStateDTO> {
       format: m.format,
       points: m.points,
       keyMatch: m.keyMatch,
+      stage: stageOf(m),
+      teeTime: m.teeTime,
       status: isFinal ? 'FINAL' : 'SCHEDULED',
       winnerTeamId: m.winnerTeamId,
       margin: m.margin,
@@ -214,7 +234,8 @@ export async function getCupState(): Promise<CupStateDTO> {
   });
   matches.sort(compareMatches);
 
-  const teamDtos: CupTeamDTO[] = teams.map((team) => {
+  const score = scoreOf(season, teams, matchRows);
+  const teamDtos: CupTeamDTO[] = teams.map((team, i) => {
     const record = teamRecords.get(team.id)!;
     return {
       id: team.id,
@@ -222,7 +243,7 @@ export async function getCupState(): Promise<CupStateDTO> {
       nameTbd: team.nameTbd,
       color: team.color,
       captainIds: captainIdsOf(team),
-      points: record.points,
+      points: score?.total[i] ?? record.points,
       record,
       members: memberRows
         .filter((r) => r.teamId === team.id)
@@ -233,6 +254,7 @@ export async function getCupState(): Promise<CupStateDTO> {
           handicapIndex: r.handicapIndex,
           isCaptain: captainIdsOf(team).includes(r.golferId),
           draftPick: r.draftPick,
+          oneSession: r.oneSession,
           record: playerRecords.get(r.golferId) ?? emptyRecord(),
         })),
     };
@@ -243,8 +265,11 @@ export async function getCupState(): Promise<CupStateDTO> {
       id: season.id,
       name: season.name,
       status: season.status === 'COMPLETE' ? 'COMPLETE' : 'ACTIVE',
-      pointsToWin: season.pointsToWin,
+      seasonEndsOn: season.seasonEndsOn,
+      finalDate: season.finalDate,
+      finalStarted: season.finalStartedAt !== null,
     },
+    score,
     teams: teamDtos,
     matches,
   };
@@ -331,7 +356,6 @@ function sameTeamName(a: string, b: string): boolean {
 
 export const seasonSetupSchema = z.object({
   name: z.string().trim().min(1).max(60),
-  pointsToWin: z.number().positive().max(1000).nullable().optional(),
   status: z.enum(['ACTIVE', 'COMPLETE']).optional(),
   teams: z.tuple([teamSetupSchema, teamSetupSchema]),
   /** Start a fresh season instead of editing the current one. */
@@ -374,7 +398,6 @@ export async function saveSeasonSetup(input: SeasonSetupInput): Promise<void> {
         .update(cupSeasons)
         .set({
           name: input.name,
-          pointsToWin: input.pointsToWin ?? null,
           status: input.status ?? current.status,
         })
         .where(eq(cupSeasons.id, seasonId));
@@ -383,7 +406,7 @@ export async function saveSeasonSetup(input: SeasonSetupInput): Promise<void> {
       await tx.update(cupSeasons).set({ status: 'COMPLETE' }).where(eq(cupSeasons.status, 'ACTIVE'));
       const [created] = await tx
         .insert(cupSeasons)
-        .values({ name: input.name, pointsToWin: input.pointsToWin ?? null })
+        .values({ name: input.name })
         .returning({ id: cupSeasons.id });
       seasonId = created.id;
     }
@@ -797,6 +820,11 @@ const matchFields = {
   playDate: isoDate,
   course: optionalText(80),
   sessionName: optionalText(40),
+  teeTime: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Tee time must look like 08:50')
+    .nullable()
+    .optional(),
   notes: optionalText(500),
   margin: optionalText(20),
   players: z.array(z.object({ golferId: z.string().min(1), teamId: z.string().min(1) })).max(40),
@@ -809,6 +837,8 @@ export const createMatchSchema = z.object({
   players: matchFields.players.default([]),
   result: matchFields.result.default(null),
   keyMatch: matchFields.keyMatch.default(false),
+  /** FINAL puts it on the final day. A match never changes stage. */
+  stage: z.enum(['SEASON', 'FINAL']).default('SEASON'),
   /** Post it even though the same players already have a result that day. */
   allowRepeat: z.boolean().default(false),
 });
@@ -912,6 +942,31 @@ function requireOwnMatch(actor: MatchActor, players: MatchPlayerInput[]): void {
 }
 
 /**
+ * Regular-season matches stop at the season's last day, and altogether once
+ * the final day has started, because the head start is worked out from them.
+ * Final-day matches can be planned any time but only played once it starts.
+ */
+function requireStageOpen(
+  season: CupSeason,
+  stage: MatchStage,
+  hasResult: boolean,
+  playDate: string | null | undefined,
+): void {
+  if (stage === 'FINAL') {
+    if (hasResult && !season.finalStartedAt) {
+      throw createValidationError('The final day has not started yet. An admin starts it in the control room.');
+    }
+    return;
+  }
+  if (season.finalStartedAt) {
+    throw createValidationError('The regular season is closed. Its matches can no longer change.');
+  }
+  if (hasResult && season.seasonEndsOn && playDate && playDate > season.seasonEndsOn) {
+    throw createValidationError(`The regular season ended on ${season.seasonEndsOn}.`);
+  }
+}
+
+/**
  * The usual double entry: two players each post the match they just played.
  * Rematches are allowed, even on the same day, so this asks rather than refuses.
  */
@@ -945,6 +1000,10 @@ export async function createMatch(input: CreateMatchInput, actor: MatchActor): P
   const outcome = resolveResult(teams, input.result);
   const isFinal = outcome.status === 'FINAL';
   requireOwnMatch(actor, input.players);
+  requireStageOpen(season, input.stage, isFinal, input.playDate);
+  if (!actor.anyMatch && input.stage === 'FINAL') {
+    throw createUnauthorizedError('Captains plan the final day. Post your result on its match.');
+  }
   if (!actor.anyMatch && !isFinal) throw createValidationError('Pick who won, or that it was tied.');
   const standard = input.keyMatch ? KEY_MATCH_POINTS : MATCH_POINTS;
   const indexOf = await checkPlayers(season.id, teams, input.players, isFinal);
@@ -960,6 +1019,8 @@ export async function createMatch(input: CreateMatchInput, actor: MatchActor): P
         // Only someone trusted with any match sets an unusual value.
         points: actor.anyMatch ? (input.points ?? standard) : standard,
         keyMatch: input.keyMatch,
+        stage: input.stage,
+        teeTime: input.teeTime ?? null,
         status: outcome.status,
         winnerTeamId: outcome.winnerTeamId,
         margin: isFinal ? (input.margin ?? null) : null,
@@ -1002,6 +1063,8 @@ export async function updateMatch(
         ? { status: match.status === 'FINAL' ? 'FINAL' : 'SCHEDULED', winnerTeamId: match.winnerTeamId }
         : resolveResult(teams, input.result);
     const isFinal = outcome.status === 'FINAL';
+    const playDate = input.playDate !== undefined ? input.playDate : match.playDate;
+    requireStageOpen(season, stageOf(match), isFinal, playDate);
 
     const existingPlayers = await tx
       .select()
@@ -1035,12 +1098,16 @@ export async function updateMatch(
         format: input.format ?? match.format,
         // What a match is worth was set when it was arranged.
         ...(actor.anyMatch
-          ? { points: input.points ?? match.points, keyMatch: input.keyMatch ?? match.keyMatch }
+          ? {
+              points: input.points ?? match.points,
+              keyMatch: input.keyMatch ?? match.keyMatch,
+              teeTime: input.teeTime !== undefined ? input.teeTime : match.teeTime,
+            }
           : {}),
         status: outcome.status,
         winnerTeamId: outcome.winnerTeamId,
         margin,
-        playDate: input.playDate !== undefined ? input.playDate : match.playDate,
+        playDate,
         course: input.course !== undefined ? input.course : match.course,
         sessionName: input.sessionName !== undefined ? input.sessionName : match.sessionName,
         notes: input.notes !== undefined ? input.notes : match.notes,
@@ -1076,6 +1143,7 @@ export async function deleteMatch(matchId: string, actor: MatchActor): Promise<v
   await db.transaction(async (tx) => {
     await lockSeason(tx, season.id);
     const match = await loadMatchInSeason(tx, matchId, season.id);
+    requireStageOpen(season, stageOf(match), false, null);
     await tx.delete(cupMatches).where(eq(cupMatches.id, matchId));
     if (match.feedEventId) await tx.delete(feedEvents).where(eq(feedEvents.id, match.feedEventId));
     await syncSeasonFeed(tx, season.id);
@@ -1097,7 +1165,7 @@ export async function deleteMatch(matchId: string, actor: MatchActor): Promise<v
  * correction to an early match moves both for every later one. Results are
  * taken in the order they were reported.
  */
-async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
+export async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
   const [season] = await tx.select().from(cupSeasons).where(eq(cupSeasons.id, seasonId)).limit(1);
   const teams = await getTeams(seasonId, tx);
   const matches = await tx.select().from(cupMatches).where(eq(cupMatches.seasonId, seasonId));
@@ -1142,24 +1210,18 @@ async function syncSeasonFeed(tx: Tx, seasonId: string): Promise<void> {
     : [];
   const eventById = new Map(events.map((e) => [e.id, e]));
 
-  // The cup is clinched once, by the result that first takes a team to the target.
-  const target = season?.pointsToWin ?? null;
-  const running = [0, 0];
+  // Results are replayed in order, so each story has the score as it stood and
+  // the one that put the cup out of reach says so. Regular-season stories keep
+  // the regular season's score; final-day ones start from the head start.
+  const open = new Map(matches.map((m) => [m.id, { ...m, status: 'SCHEDULED' }]));
   let clinched = false;
 
   for (const match of finals) {
-    const gained = teams.map((team) => pointsWon(match, team.id));
-    running[0] += gained[0];
-    running[1] += gained[1];
-
-    let clinchedBy: string | null = null;
-    if (target !== null && !clinched) {
-      const i = running.findIndex((total, side) => gained[side] > 0 && total >= target);
-      if (i >= 0) {
-        clinched = true;
-        clinchedBy = teams[i].name;
-      }
-    }
+    open.set(match.id, match);
+    const score = scoreOf(season, teams, [...open.values()])!;
+    const running = stageOf(match) === 'FINAL' ? score.total : score.season;
+    const clinchedBy = !clinched && score.winner !== null ? teams[score.winner].name : null;
+    if (clinchedBy) clinched = true;
 
     const sides = teams.map<CupNewsSide>((team, i) => ({
       teamName: team.name,

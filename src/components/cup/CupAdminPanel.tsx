@@ -8,6 +8,7 @@ import {
   type CupStateDTO,
 } from '@/types/cup';
 import { DraftBoard } from './DraftBoard';
+import { FinalDayAdmin } from './FinalDayAdmin';
 import { LiveDraftPanel } from './LiveDraftPanel';
 
 const fetcher = async (url: string) => {
@@ -53,9 +54,6 @@ function SeasonForm({
   onSaved: (message: Message) => void;
 }) {
   const [name, setName] = useState(state.season?.name ?? `${new Date().getFullYear()} BDT Ryder Cup`);
-  const [pointsToWin, setPointsToWin] = useState(
-    state.season?.pointsToWin != null ? String(state.season.pointsToWin) : '',
-  );
   const [teams, setTeams] = useState<TeamDraft[]>(() =>
     [0, 1].map((i) => ({
       // A team without a name shows a stand-in; the field stays empty.
@@ -83,7 +81,6 @@ function SeasonForm({
     try {
       await send('/api/cup/admin/season', 'PUT', {
         name,
-        pointsToWin: pointsToWin.trim() === '' ? null : Number(pointsToWin),
         teams: teams.map((t) => ({
           name: t.name,
           color: t.color,
@@ -110,21 +107,10 @@ function SeasonForm({
       }}
       className="flex flex-col gap-4"
     >
-      <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-3">
+      <div>
         <label className="flex flex-col gap-1">
           <span className={LABEL}>Season name</span>
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} className={INPUT} />
-        </label>
-        <label className="flex flex-col gap-1 sm:w-40">
-          <span className={LABEL}>Points to win (optional)</span>
-          <input
-            type="number"
-            min="0.5"
-            step="0.5"
-            value={pointsToWin}
-            onChange={(e) => setPointsToWin(e.target.value)}
-            className={`${INPUT} font-mono`}
-          />
         </label>
       </div>
 
@@ -555,6 +541,20 @@ export function CupAdminPanel() {
               }}
             />
           </LiveDraftPanel>
+        </section>
+      )}
+
+      {cup.data.season && cup.data.score && (
+        <section className="bdt-card p-5 flex flex-col gap-4">
+          <h2 className="font-display tracking-[0.25em] text-xl text-bdt-cream">
+            <span className="bdt-rule" />
+            FINAL DAY
+          </h2>
+          <FinalDayAdmin
+            key={`${cup.data.season.seasonEndsOn}:${cup.data.season.finalDate}`}
+            state={cup.data}
+            onChanged={reload}
+          />
         </section>
       )}
 

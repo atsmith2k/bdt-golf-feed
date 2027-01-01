@@ -18,6 +18,8 @@ import { FEED_KEY } from '@/lib/feedKey';
 import { describeStrokes } from '@/lib/cupStrokes';
 import { playerBreakdown, type SplitRow } from '@/lib/cupStats';
 import { DraftBanner } from '@/components/draft/DraftBanner';
+import { canEditMatch } from '@/lib/cupAccess';
+import { CupScoreboard } from './CupScoreboard';
 import { MatchForm } from './MatchForm';
 import { TeamDesk } from './TeamDesk';
 import { NotificationSettings } from './NotificationSettings';
@@ -34,85 +36,6 @@ const SMALL_BUTTON =
 
 function recordText(r: { won: number; lost: number; halved: number }): string {
   return `${r.won}-${r.lost}-${r.halved}`;
-}
-
-function Scoreboard({ state }: { state: CupStateDTO }) {
-  const [a, b] = state.teams;
-  const total = a.points + b.points;
-  const share = total > 0 ? (a.points / total) * 100 : 50;
-  const target = state.season?.pointsToWin ?? null;
-  const leader = a.points === b.points ? null : a.points > b.points ? a : b;
-  const clinched = target !== null && leader !== null && leader.points >= target;
-  const scheduled = state.matches
-    .filter((m) => m.status === 'SCHEDULED')
-    .reduce((sum, m) => sum + m.points, 0);
-
-  let status: string;
-  if (clinched && leader) status = `${leader.name} win the cup`;
-  else if (a.record.played === 0) status = 'No matches played yet';
-  else if (!leader) status = 'All square';
-  else status = `${leader.name} lead by ${formatCupPoints(Math.abs(a.points - b.points))}`;
-
-  return (
-    <section className="bdt-card overflow-hidden" aria-label="Ryder Cup score">
-      <div className="grid grid-cols-[1fr_auto_1fr] items-stretch">
-        {[a, b].map((team, i) => (
-          <div
-            key={team.id}
-            className={clsx(
-              'flex flex-col gap-1 p-4 md:p-6 min-w-0',
-              i === 0 ? 'order-1 items-start text-left' : 'order-3 items-end text-right',
-            )}
-          >
-            <span
-              className="font-display tracking-[0.18em] text-lg md:text-2xl text-white leading-tight break-words"
-            >
-              {team.name}
-            </span>
-            <span
-              className="font-display text-6xl md:text-8xl leading-none text-white px-3 py-1 rounded-sm"
-              style={{ backgroundColor: team.color }}
-            >
-              {formatCupPoints(team.points)}
-            </span>
-            <span className="text-xs font-mono text-bdt-muted">
-              {recordText(team.record)} <span className="hidden sm:inline">W-L-T</span>
-            </span>
-          </div>
-        ))}
-        <div className="order-2 flex flex-col items-center justify-center px-2 text-center">
-          <span className="font-display tracking-[0.3em] text-sm text-bdt-muted">VS</span>
-        </div>
-      </div>
-
-      <div className="h-2 flex" aria-hidden="true">
-        <div style={{ width: `${share}%`, backgroundColor: a.color }} />
-        <div className="flex-1" style={{ backgroundColor: b.color }} />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-3 text-xs font-mono uppercase tracking-widest">
-        <span className="text-bdt-cream">{status}</span>
-        {target !== null && (
-          <span className="text-bdt-muted">{formatCupPoints(target)} points wins the cup</span>
-        )}
-      </div>
-
-      {target !== null && !clinched && (
-        <div className="grid grid-cols-3 border-t border-bdt-border/60 text-center">
-          {[a, null, b].map((team) => (
-            <div key={team?.id ?? 'left'} className="px-2 py-3 flex flex-col gap-0.5">
-              <span className="font-display text-2xl text-white leading-none">
-                {formatCupPoints(team ? Math.max(target - team.points, 0) : scheduled)}
-              </span>
-              <span className="text-[10px] font-mono uppercase tracking-widest text-bdt-muted">
-                {team ? `${team.name} need` : 'on the schedule'}
-              </span>
-            </div>
-          ))}
-        </div>
-      )}
-    </section>
-  );
 }
 
 function SidePlayers({
@@ -367,13 +290,6 @@ export function CupBoard({ initialState, initialViewer }: Props) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  // A player can post a match they are down for, and correct one they posted.
-  const canEdit = (m: CupMatchDTO) =>
-    viewer.canReport ||
-    (viewer.canPost &&
-      m.sides.some((s) => s.players.some((p) => p.golferId === viewer.golferId)) &&
-      (m.status === 'SCHEDULED' || m.reportedById === viewer.golferId));
-
   async function signOut() {
     await fetch('/api/session', { method: 'DELETE' });
     setEditing(null);
@@ -444,6 +360,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
               key={editing === 'new' ? 'new' : editing.id}
               state={state}
               viewer={viewer}
+              stage={editing === 'new' ? 'SEASON' : editing.stage}
               match={editing === 'new' ? undefined : editing}
               onCancel={() => setEditing(null)}
               onSaved={() => {
@@ -454,7 +371,8 @@ export function CupBoard({ initialState, initialViewer }: Props) {
               }}
             />
           ) : (
-            viewer.canPost && (
+            viewer.canPost &&
+            !state.season?.finalStarted && (
               <button
                 type="button"
                 onClick={() => openForm('new')}
@@ -474,7 +392,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
 
           {myTeam && <TeamDesk key={myTeam.id} team={myTeam} onChanged={() => mutate()} />}
 
-          <Scoreboard state={state} />
+          <CupScoreboard state={state} />
 
           {upcoming.length > 0 && (
             <section className="flex flex-col gap-3">
@@ -488,7 +406,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
                     key={m.id}
                     match={m}
                     teams={state.teams}
-                    canEdit={canEdit(m)}
+                    canEdit={canEditMatch(m, viewer, state)}
                     onEdit={openForm}
                   />
                 ))}
@@ -512,7 +430,7 @@ export function CupBoard({ initialState, initialViewer }: Props) {
                     key={m.id}
                     match={m}
                     teams={state.teams}
-                    canEdit={canEdit(m)}
+                    canEdit={canEditMatch(m, viewer, state)}
                     onEdit={openForm}
                   />
                 ))}

@@ -48,7 +48,7 @@ export function buildCupResultStory(input: CupNewsInput): { headline: string; de
   if (input.winner === null) {
     return {
       headline: `Ryder Cup: ${sideLabel(a)} and ${sideLabel(b)} tie in ${format}`,
-      details: `No points • ${scoreLine(input.sides)}`,
+      details: `${clinch}No points • ${scoreLine(input.sides)}`,
     };
   }
 

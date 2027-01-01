@@ -351,6 +351,15 @@ export function toViewerDTO(viewer: Viewer): ViewerDTO {
   };
 }
 
+/** Captains, committee members and admins. */
+export async function requireReporter(): Promise<Viewer> {
+  const viewer = await getViewer();
+  if (!viewer.canReport) {
+    throw createUnauthorizedError('Only captains, committee members and admins can do that.');
+  }
+  return viewer;
+}
+
 /** Someone who may post a result. What they may post is checked with the match. */
 export async function requirePoster(): Promise<Viewer> {
   const viewer = await getViewer();

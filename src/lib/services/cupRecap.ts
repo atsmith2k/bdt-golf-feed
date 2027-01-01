@@ -103,16 +103,17 @@ export function buildWeeklyRecap(state: CupStateDTO, weekEnding: string): Weekly
 
   const score = `${a.name} ${formatCupPoints(a.points)} – ${formatCupPoints(b.points)} ${b.name}`;
   const leader = a.points === b.points ? null : a.points > b.points ? a : b;
-  const target = state.season.pointsToWin;
-  const standing = !leader
+  const { winner, headStart } = state.score ?? { winner: null, headStart: [0, 0] };
+  const standing = winner !== null
+    ? `${state.teams[winner].name} have won the cup`
+    : !leader
     ? 'All square'
-    : target !== null && leader.points >= target
-      ? `${leader.name} have won the cup`
-      : `${leader.name} lead by ${formatCupPoints(Math.abs(a.points - b.points))}`;
+    : `${leader.name} lead by ${formatCupPoints(Math.abs(a.points - b.points))}`;
 
+  const bonus = Math.max(...headStart);
   const toGo =
-    target !== null && Math.max(a.points, b.points) < target
-      ? [a, b].map((t) => `${t.name} need ${formatCupPoints(target - t.points)}`).join(', ')
+    !state.season.finalStarted && bonus > 0 && leader
+      ? `${leader.name} would start the final day ${formatCupPoints(bonus)} up`
       : null;
 
   const weekLine =
