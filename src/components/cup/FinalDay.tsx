@@ -200,7 +200,9 @@ export function FinalDay() {
         <section key={session.name} className="bdt-card p-4 md:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-3">
             <h3 className="font-display tracking-[0.08em] text-2xl text-bdt-cream">{session.name}</h3>
-            <span className="text-bdt-muted">{formatCupPoints(session.points)} points</span>
+            <span className="text-bdt-muted">
+              {formatCupPoints(session.points)} {session.points === 1 ? 'point' : 'points'}
+            </span>
           </div>
           <ol>
             {session.matches.map((m) => (

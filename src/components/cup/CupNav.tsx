@@ -15,8 +15,8 @@ const PAGES = [
 export function CupNav() {
   const pathname = usePathname();
   return (
-    <nav aria-label="Ryder Cup" className="mb-5 overflow-x-auto">
-      <ul className="flex gap-2">
+    <nav aria-label="Ryder Cup" className="mb-5">
+      <ul className="flex flex-wrap gap-1.5 sm:gap-2">
         {PAGES.map((page) => {
           const on = pathname === page.href;
           return (
@@ -25,7 +25,7 @@ export function CupNav() {
                 href={page.href}
                 aria-current={on ? 'page' : undefined}
                 className={clsx(
-                  'block px-4 py-2 rounded-sm border text-sm font-semibold whitespace-nowrap',
+                  'block px-2.5 sm:px-4 py-2 rounded-sm border text-sm font-semibold whitespace-nowrap',
                   on
                     ? 'bg-bdt-cream text-bdt-bg border-bdt-cream'
                     : 'border-bdt-border text-bdt-cream hover:border-bdt-borderStrong',
